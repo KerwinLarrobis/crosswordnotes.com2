@@ -2,6 +2,9 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
+const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE?.replace(/\/+$/, "") || "http://127.0.0.1:8000";
+
 type PuzzlePayload = {
   grid: (string | null)[][];
   nums: number[][];
@@ -87,32 +90,43 @@ export default function Page() {
     };
   }, []);
 
-  async function onGenerate() {
-    setLoading(true);
-    setInstance(Date.now());
-    const text = notes.trim().length ? notes.trim() : "Crossword puzzle generated from notes.";
+async function onGenerate() {
+  setLoading(true);
+  setInstance(Date.now());
 
-    try {
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, n_terms: nTerms }),
-      });
+  const text =
+    notes.trim().length > 0
+      ? notes.trim()
+      : "Crossword puzzle generated from notes.";
 
-      if (!res.ok) {
-        const detail = await res.text().catch(() => "");
-        throw new Error(`Generate failed: ${res.status} ${detail}`);
-      }
+  try {
+    const res = await fetch(`${API_BASE}/generate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        text,
+        n_terms: nTerms,
+      }),
+    });
 
-      const data = (await res.json()) as PuzzlePayload;
-      setPuzzle(data);
-    } catch (e) {
-      console.error(e);
-      setPuzzle(null);
-    } finally {
-      setLoading(false);
+    if (!res.ok) {
+      const msg = await res.text();
+      throw new Error(msg);
     }
+
+    const data = await res.json();
+    setPuzzle(data);
+  } catch (err) {
+    console.error("Generate failed:", err);
+    alert("Crossword generation failed. Check backend connection.");
+    setPuzzle(null);
+  } finally {
+    setLoading(false);
   }
+}
+
 
   return (
     <div className="page">
