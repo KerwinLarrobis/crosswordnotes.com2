@@ -35,7 +35,7 @@ class GenerateIn(BaseModel):
 # Cache (instant repeats)
 # -----------------------------
 _CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
-_CACHE_MAX = 300
+_CACHE_MAX = 400
 
 def _cache_key(text: str, n_terms: int) -> str:
     return hashlib.sha1(f"{n_terms}:{text}".encode("utf-8", errors="ignore")).hexdigest()
@@ -55,7 +55,10 @@ def _cache_set(k: str, v: Dict[str, Any]):
 
 
 # -----------------------------
-# Extraction helpers (better answers)
+# Extraction helpers (ACCURATE answers)
+# - Exclude question sentences from extraction
+# - Reject answers that only appear in questions
+# - Join true multiword concepts (NET FORCE -> NETFORCE, FIRST LAW -> FIRSTLAW, ISAAC NEWTON -> ISAACNEWTON)
 # -----------------------------
 STOPWORDS = {
     "the","and","or","to","of","in","a","an","is","it","that","this","with","for","on","as","at",
@@ -74,15 +77,14 @@ BANNED_GENERIC = {
     "BODY","OBJECT","OBJECTS","THING","THINGS","PEOPLE","TIME","YEAR","YEARS","BILLIONS"
 }
 
-# Prevent “FACE”-style incidental nouns
+# Prevent “FACE”-style incidental nouns (often appear in question prompts)
 BANNED_INCIDENTAL = {
-    "FACE","GROUND","GLOVE","BOXER","BOTTLE","WATER","GIFT","BOAT","BALL","MASSIVE",
+    "FACE","GROUND","GLOVE","BOXER","BOTTLE","WATER","GIFT","BOAT","BALL",
     "LEFT","RIGHT","DOWN","UP","MODE","MOTION","TUG","WAR"
 }
 
-# We allow multiword proper nouns, but keep grid-friendly constraints
 MIN_LEN = 3
-MAX_LEN = 15  # allow ISAACNEWTON (11), frictionless (12), etc.
+MAX_LEN = 15  # ISAACNEWTON (11), FRICTIONLESS (12), etc.
 
 def _normalize_ws(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "").strip())
@@ -90,7 +92,6 @@ def _normalize_ws(s: str) -> str:
 def split_sentences_with_flags(text: str) -> List[Tuple[str, bool]]:
     """
     Returns list of (sentence, is_question_like).
-    We downweight question sentences for answer extraction to avoid incidental nouns.
     """
     parts = re.split(r"(?<=[.!?])\s+", (text or "").strip())
     out: List[Tuple[str, bool]] = []
@@ -99,6 +100,9 @@ def split_sentences_with_flags(text: str) -> List[Tuple[str, bool]]:
         if len(s) < 8:
             continue
         is_q = bool(re.match(r"^\s*(question|q)\s*[:\-]", s, re.IGNORECASE)) or ("?" in s)
+        # also treat "Describe..." prompts as question-like
+        if re.search(r"^\s*(describe|what happens|could|find)\b", s, re.IGNORECASE):
+            is_q = True
         out.append((s, is_q))
     return out
 
@@ -106,8 +110,7 @@ def clean_token(tok: str) -> str:
     return re.sub(r"[^A-Za-z]", "", tok or "").upper()
 
 def looks_like_formula_line(s: str) -> bool:
-    # detects lines with equals or sigma-like usage
-    return bool(re.search(r"=|∑|sigma|newtons|kg|m/s", s, re.IGNORECASE))
+    return bool(re.search(r"=|∑|sigma|newtons|kg|m/s|m/s\^2", s, re.IGNORECASE))
 
 def extract_header_phrases(text: str) -> List[str]:
     """
@@ -115,72 +118,91 @@ def extract_header_phrases(text: str) -> List[str]:
       Newton's First Law: Inertia
       Newton's Second Law: Force
       Newton's Third Law: Equal and Opposite Force Pairs
-    and also lines with colon that look like term definitions.
     """
     lines = [ln.strip() for ln in (text or "").splitlines()]
     out: List[str] = []
     for ln in lines:
         if len(ln) < 6:
             continue
-        # header pattern
-        if ":" in ln and len(ln) <= 120:
+        if ":" in ln and len(ln) <= 140:
             out.append(ln)
-        # quoted definition lines can carry terms nearby
-        if re.search(r"\".+?\"", ln) and len(ln) <= 180:
+        if re.search(r"\".+?\"", ln) and len(ln) <= 220:
             out.append(ln)
     return out
 
-def join_multiword_if_proper(orig_tokens: List[str]) -> str:
+def join_multiword_proper(orig_tokens: List[str]) -> str:
     """
-    If tokens are Proper-Noun-like (capitalized), join them into a grid token:
+    Join up to 3 Proper-Noun tokens:
       Isaac Newton -> ISAACNEWTON
     """
     if len(orig_tokens) < 2:
         return ""
-    # require each token starts uppercase and is alpha-ish
-    if not all(len(t) >= 2 and t[0].isupper() and t[1:].islower() for t in orig_tokens[:3]):
+    take = orig_tokens[:3]
+    if not all(len(t) >= 2 and t[0].isupper() for t in take[:2]):
         return ""
-    joined = "".join(clean_token(t) for t in orig_tokens[:3])
+    joined = "".join(clean_token(t) for t in take)
     if MIN_LEN <= len(joined) <= MAX_LEN and joined.isalpha():
         return joined
     return ""
 
+def join_known_concept_phrase(phrase: str) -> str:
+    """
+    Join known physics-style phrases to avoid junk single words:
+      net force -> NETFORCE
+      first law -> FIRSTLAW
+      second law -> SECONDLAW
+      third law -> THIRDLAW
+      external force -> EXTERNALFORCE
+      friction force -> FRICTIONFORCE
+    """
+    p = (phrase or "").lower()
+
+    mappings = [
+        (r"\bnet\s+force\b", "NETFORCE"),
+        (r"\bfirst\s+law\b", "FIRSTLAW"),
+        (r"\bsecond\s+law\b", "SECONDLAW"),
+        (r"\bthird\s+law\b", "THIRDLAW"),
+        (r"\bexternal\s+force\b", "EXTERNALFORCE"),
+        (r"\bfriction\s+force\b", "FRICTIONFORCE"),
+        (r"\bequal\s+and\s+opposite\b", "EQUALANDOPPOSITE"),
+    ]
+    for pat, tok in mappings:
+        if re.search(pat, p):
+            if MIN_LEN <= len(tok) <= MAX_LEN:
+                return tok
+    return ""
+
 def pick_grid_answer_from_phrase(phrase: str) -> str:
-    """
-    Choose the best grid token from a phrase.
-    We prefer:
-      - multiword proper noun join (ISAACNEWTON)
-      - key concept word (INERTIA, FORCE, ACCELERATION, SIGMA, FRICTION)
-      - avoid incidental nouns (FACE, GLOVE, etc.)
-    """
     if not phrase:
         return ""
+
+    # join known concepts first
+    joined_concept = join_known_concept_phrase(phrase)
+    if joined_concept:
+        if joined_concept not in BANNED_GENERIC and joined_concept not in BANNED_INCIDENTAL:
+            return joined_concept
 
     orig = re.findall(r"[A-Za-z]+", phrase)
     if not orig:
         return ""
 
-    # Multiword proper noun (Isaac Newton)
-    joined = join_multiword_if_proper(orig)
+    # multiword proper noun join
+    joined = join_multiword_proper(orig)
     if joined and joined not in BANNED_GENERIC and joined not in BANNED_INCIDENTAL:
         return joined
 
     toks = [clean_token(t) for t in orig]
     toks = [t for t in toks if t and t not in STOP_TOKENS]
     toks = [t for t in toks if t not in BANNED_GENERIC and t not in BANNED_INCIDENTAL]
-
     if not toks:
         return ""
 
-    # prefer "concept-like" tokens: longer, not too long
+    # prefer “concept-like” tokens (not incidental)
     def score(w: str):
         L = len(w)
         size_bonus = 3 if 5 <= L <= 10 else 2 if 3 <= L <= 12 else 0
-        # penalty for overly generic short words that survive
-        penalty = 1 if w in {"SAME", "EQUAL", "NET"} else 0
-        return (size_bonus, L, -penalty)
+        return (size_bonus, L)
 
-    # de-dupe preserve order
     seen = set()
     pool = []
     for w in toks:
@@ -190,6 +212,7 @@ def pick_grid_answer_from_phrase(phrase: str) -> str:
 
     pool.sort(key=score, reverse=True)
     ans = pool[0]
+
     if not ans.isalpha():
         return ""
     if len(ans) < MIN_LEN or len(ans) > MAX_LEN:
@@ -197,20 +220,13 @@ def pick_grid_answer_from_phrase(phrase: str) -> str:
     return ans
 
 def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List[str], Dict[str, str]]:
-    """
-    Build candidates with scoring that favors:
-      - headers (Newton's First Law: Inertia)
-      - definition language ("X is...", "defined as", quotes)
-      - repeated terms
-      - non-question sentences
-    and penalizes incidental question nouns.
-    """
     text = text or ""
     sent_flags = split_sentences_with_flags(text)
 
-    # sentence-level token frequencies split by question vs non-question
+    # count word frequency in non-question vs question text
     freq_nonq: Dict[str, int] = {}
     freq_q: Dict[str, int] = {}
+
     for s, is_q in sent_flags:
         words = re.findall(r"[A-Za-z]{3,15}", s)
         for w in words:
@@ -219,25 +235,24 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
                 continue
             if u in BANNED_GENERIC or u in BANNED_INCIDENTAL:
                 continue
+
+            # CHANGE #1: exclude question sentences from contributing to "real" candidates
             if is_q:
                 freq_q[u] = freq_q.get(u, 0) + 1
             else:
                 freq_nonq[u] = freq_nonq.get(u, 0) + 1
 
-    # header phrases
     headers = extract_header_phrases(text)
 
-    # YAKE concepts (phrases)
     try:
-        raw = extract_concepts(text, top_k=max(260, target_n * 20))
+        raw = extract_concepts(text, top_k=max(260, target_n * 18))
     except Exception:
         raw = []
 
-    # candidates scored
     cand_score: Dict[str, float] = {}
     term_map: Dict[str, str] = {}
 
-    def add_candidate(ans: str, phrase: str, base: float):
+    def add_candidate(ans: str, phrase: str, base: float, allow_if_only_in_headers: bool = False):
         if not ans:
             return
         if ans in BANNED_GENERIC or ans in BANNED_INCIDENTAL:
@@ -245,63 +260,58 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
         if len(ans) < MIN_LEN or len(ans) > MAX_LEN:
             return
 
-        # core scoring signals
         nonq = freq_nonq.get(ans, 0)
         q = freq_q.get(ans, 0)
 
-        score = base
-        score += nonq * 2.2
-        score += (nonq + q) * 0.4
-        score -= q * 0.9  # penalize question-only words
+        # CHANGE #2: hard reject words that only appear in questions
+        if nonq == 0 and q > 0 and not allow_if_only_in_headers:
+            return
 
-        # boost definition-y phrases
+        score = base
+        score += nonq * 2.3
+        score -= q * 1.0
+        score += (nonq + q) * 0.3
+
         p = phrase or ""
-        if re.search(r"\b(is|means|defined|called|property of)\b", p, re.IGNORECASE):
-            score += 1.7
-        if ":" in p and len(p) <= 120:
-            score += 1.2
+        if re.search(r"\b(is|means|defined|called|property of|represents)\b", p, re.IGNORECASE):
+            score += 1.6
+        if ":" in p and len(p) <= 140:
+            score += 1.1
         if re.search(r"\".+?\"", p):
             score += 0.8
         if looks_like_formula_line(p):
             score += 1.0
 
-        # small boosts
         if 5 <= len(ans) <= 10:
             score += 0.6
 
-        # store best phrase for evidence (used by AI clue picker)
         prev = cand_score.get(ans)
         if prev is None or score > prev:
             cand_score[ans] = score
             term_map[ans] = phrase
 
-    # 1) headers are the strongest signal for “real terms”
+    # headers are strongest signals (allow even if the term doesn't repeat much)
     for h in headers:
-        # try extracting both sides of colon
         parts = [p.strip() for p in h.split(":") if p.strip()]
         for part in parts:
             ans = pick_grid_answer_from_phrase(part)
             if ans:
-                add_candidate(ans, h, base=6.0)
+                add_candidate(ans, h, base=6.0, allow_if_only_in_headers=True)
 
-    # 2) YAKE terms
+    # YAKE phrases (still useful)
     for c in raw:
         phrase = str(getattr(c, "term", "")).strip()
         if not phrase:
             continue
         ans = pick_grid_answer_from_phrase(phrase)
         if ans:
-            # YAKE score direction varies; just use modest base
             add_candidate(ans, phrase, base=3.0)
 
-    # 3) frequency fallback from non-question sentences
+    # fallback from non-question frequency only
     for w, ct in sorted(freq_nonq.items(), key=lambda kv: (kv[1], len(kv[0])), reverse=True)[:1200]:
         add_candidate(w, w, base=1.2)
 
-    # finalize ranked list
     ranked = sorted(cand_score.keys(), key=lambda a: cand_score[a], reverse=True)
-
-    # hard de-dupe of very similar tokens (optional simple)
     return ranked, term_map
 
 
@@ -385,7 +395,7 @@ def _shift_placed_inplace(placed, roff: int, coff: int):
 
 
 # -----------------------------
-# FAST settings
+# FAST settings (faster load time)
 # -----------------------------
 def _sizes_for_n(n: int):
     if n <= 18:
@@ -397,14 +407,14 @@ def _sizes_for_n(n: int):
     return [21]
 
 def _tries_levels_for_n(n: int):
-    # hard-bounded, prevents "forever"
+    # Aggressive limits: prevents "forever" on big puzzles
     if n <= 18:
-        return [10, 18]
+        return [8, 14]
     if n <= 30:
-        return [12, 22]
+        return [10, 18]
     if n <= 42:
-        return [14, 26]
-    return [16, 30]
+        return [12, 20]
+    return [14, 22]
 
 def _seed_from_text_and_n(text: str, n: int) -> int:
     h = hashlib.sha1(f"{n}:{text}".encode("utf-8", errors="ignore")).hexdigest()
@@ -420,15 +430,15 @@ def force_generate_best_effort(text: str, target_n: int):
     text = (text or "").strip()
     requested = max(2, min(69, int(target_n)))
 
-    # performance cap (change later if you upgrade CPU)
+    # performance cap (raise only if you upgrade CPU)
     capped_target = requested
-    if capped_target > 50:
-        capped_target = 50
+    if capped_target > 55:
+        capped_target = 55
 
-    TIME_BUDGET = 0.95 if capped_target <= 18 else 1.25 if capped_target <= 30 else 1.60 if capped_target <= 42 else 1.95
+    TIME_BUDGET = 0.75 if capped_target <= 18 else 1.05 if capped_target <= 30 else 1.35 if capped_target <= 42 else 1.65
     t0 = time.perf_counter()
 
-    # sentences for evidence (use your build_doc if available)
+    # sentences for evidence
     try:
         doc = build_doc(text)
         sentences = getattr(doc, "sentences", None)
@@ -437,14 +447,13 @@ def force_generate_best_effort(text: str, target_n: int):
     except Exception:
         sentences = [s for s, _ in split_sentences_with_flags(text)]
 
-    # Build ranked candidates + term_map using definition-aware scoring
+    # Build ranked candidates
     ranked, term_map = build_term_map_and_ranked_candidates(text, capped_target)
-
     if len(ranked) < 2:
         return None, None, {}, requested, capped_target, 0
 
-    # placement pool window
-    pool_window = max(140, capped_target * 8)
+    # Smaller placement pool = faster
+    pool_window = max(110, capped_target * 7)
     pool = ranked[:pool_window]
 
     sizes = _sizes_for_n(capped_target)

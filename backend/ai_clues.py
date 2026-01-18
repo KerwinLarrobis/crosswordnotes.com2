@@ -47,20 +47,21 @@ def _pick_evidence(sentences: List[str], term: str, answer: str) -> str:
         if re.search(r"\b(need|must|accelerate|push|pull|resistance|add up)\b", ss, re.IGNORECASE):
             score += 0.8
 
-        if ":" in ss and len(ss) <= 140:
-            score += 0.8
+        # small boost for short header-like lines
+        if ":" in ss and len(ss) <= 160:
+            score += 0.7
 
         L = len(ss)
-        if 40 <= L <= 210:
+        if 40 <= L <= 240:
             score += 0.6
-        elif L > 320:
-            score -= 0.7
+        elif L > 340:
+            score -= 0.8
 
         if score > 0:
             scored.append((score, i))
 
     if not scored:
-        best_i = max(range(len(sentences)), key=lambda k: min(len(_normalize_ws(sentences[k])), 320))
+        best_i = max(range(len(sentences)), key=lambda k: min(len(_normalize_ws(sentences[k])), 340))
         return _normalize_ws(sentences[best_i])[:520]
 
     scored.sort(reverse=True)
@@ -72,7 +73,7 @@ def _pick_evidence(sentences: List[str], term: str, answer: str) -> str:
     for j in (best_i + 1, best_i - 1):
         if 0 <= j < len(sentences):
             cand = _normalize_ws(sentences[j])
-            if 20 <= len(cand) <= 240 and cand.lower() not in s1.lower():
+            if 20 <= len(cand) <= 260 and cand.lower() not in s1.lower():
                 s2 = cand
                 break
 
@@ -99,6 +100,7 @@ def _clue_supported_by_evidence(clue: str, evidence: str) -> bool:
     """
     Simple grounding check:
     at least one meaningful word from clue must appear in evidence.
+    This reduces hallucinations / wrong factual clues.
     """
     if not clue or not evidence:
         return False
@@ -108,12 +110,39 @@ def _clue_supported_by_evidence(clue: str, evidence: str) -> bool:
     if not words:
         return False
 
-    # ignore very common filler
-    ignore = {"this", "that", "with", "from", "when", "what", "where", "which", "their", "there", "into"}
+    ignore = {
+        "this", "that", "with", "from", "when", "what", "where", "which", "their", "there",
+        "into", "over", "under", "between", "about", "after", "before", "while", "during",
+        "cause", "causes", "makes", "make", "thing", "things"
+    }
     words = [w for w in words if w not in ignore]
+    if not words:
+        return False
 
-    # require at least one meaningful overlap
-    return any(w in ev for w in words[:8])
+    return any(w in ev for w in words[:10])
+
+
+def _word_count_from_term(term: str) -> int:
+    # Count alphabetic word tokens in the original term/phrase
+    toks = re.findall(r"[A-Za-z]+", term or "")
+    return len(toks)
+
+
+def _ensure_word_count_suffix(clue: str, word_count: int) -> str:
+    """
+    If answer is multiword (e.g. ISAAC NEWTON -> ISAACNEWTON in grid),
+    we must indicate (2 words) etc.
+    """
+    if word_count <= 1:
+        return clue
+    # Avoid double-appending
+    if re.search(r"\b\d+\s+words?\b", clue, re.IGNORECASE):
+        return clue
+    # keep clue length safe
+    suffix = f" ({word_count} words)"
+    if len(clue) + len(suffix) <= 140:
+        return clue + suffix
+    return clue
 
 
 _SYSTEM = """You write crossword clues grounded STRICTLY in the provided evidence.
@@ -126,10 +155,14 @@ Non-negotiable rules:
 - Keep it short, natural, and specific to this text (usually 6–14 words).
 - Prefer role/context clues over dictionary definitions.
 
-Examples of the desired style:
+If an item includes "word_count" > 1, write a clue that still works without showing the answer.
+(We will append "(N words)" ourselves after.)
+
+Examples of desired style:
 - "reason it's hard to move heavy objects"
 - "Greek letter meaning add forces together"
 - "push or pull that causes acceleration"
+
 Return ONLY valid JSON.
 """
 
@@ -156,13 +189,17 @@ def build_ai_clue_map(
 
     items = []
     evidence_map: Dict[str, str] = {}
+    wc_map: Dict[str, int] = {}
+
     for ans in answers:
         term = (term_map.get(ans) or ans).strip()
         ev = _pick_evidence(sentences, term=term, answer=ans)
         if not ev:
             continue
-        items.append({"answer": ans, "evidence": ev})
+        wc = _word_count_from_term(term)
+        items.append({"answer": ans, "evidence": ev, "word_count": wc})
         evidence_map[ans.upper()] = ev
+        wc_map[ans.upper()] = wc
 
     if not items:
         print("[ai_clues] No evidence items built", flush=True)
@@ -174,7 +211,7 @@ def build_ai_clue_map(
         client = OpenAI(api_key=api_key)
         resp = client.chat.completions.create(
             model=model,
-            temperature=0.15,
+            temperature=0.12,
             messages=[
                 {"role": "system", "content": _SYSTEM},
                 {"role": "user", "content": json.dumps(payload)},
@@ -217,8 +254,11 @@ def build_ai_clue_map(
 
         ev = evidence_map.get(ans, "")
         if not _clue_supported_by_evidence(clue, ev):
-            # reject unsupported phrasing
+            # reject unsupported / hallucinated phrasing
             continue
+
+        # append word count suffix if needed (multiword answers)
+        clue = _ensure_word_count_suffix(clue, wc_map.get(ans, 1))
 
         k = _clue_key(clue)
         if not k or k in used:
