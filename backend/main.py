@@ -14,7 +14,7 @@ from src.crossword import generate_crossword
 from src.numbering import compute_numbers, number_map
 
 # NEW: AI clue generator
-from src.ai_clues import build_ai_clue_map
+from ai_clues import build_ai_clue_map
 
 app = FastAPI()
 
@@ -319,9 +319,14 @@ def force_generate_best_effort(text: str, target_n: int):
 
     return (*best, used_target, eligible_count, requested)
 
+import os
+
 @app.get("/health")
-def health() -> Dict[str, str]:
-    return {"ok": "true"}
+def health():
+    key_set = bool((os.getenv("OPENAI_API_KEY") or "").strip())
+    model = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip() or "gpt-4o-mini"
+    return {"ok": "true", "openai_key_set": key_set, "openai_model": model}
+
 
 @app.get("/")
 def root() -> Dict[str, str]:
