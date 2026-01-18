@@ -1,29 +1,30 @@
 import json
 import os
 import re
-from typing import Dict, List, Tuple, Optional
+from typing import Dict, List, Tuple
 
-# -----------------------------
-# Evidence selection
-# -----------------------------
+from openai import OpenAI
+
 
 def _normalize_ws(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "").strip())
 
-def _contains_term(sent: str, term: str) -> bool:
-    if not sent or not term:
+
+def _contains(sent: str, token: str) -> bool:
+    if not sent or not token:
         return False
     s = sent.lower()
-    t = term.lower().strip()
-    # full-word match for alphabetic terms; otherwise substring
+    t = token.lower().strip()
+    # phrase word-boundary match if alphabetic words
     if re.fullmatch(r"[a-z ]+", t):
         return re.search(r"\b" + re.escape(t) + r"\b", s) is not None
     return t in s
 
+
 def _pick_evidence(sentences: List[str], term: str, answer: str) -> str:
     """
-    Pick 1–2 sentences that best justify the clue, using ONLY the user's text.
-    We prefer sentences containing the original term (from extraction) or the answer.
+    Pick 1–2 sentences that best support a clue.
+    This is the ONLY context the model is allowed to use.
     """
     if not sentences:
         return ""
@@ -31,186 +32,169 @@ def _pick_evidence(sentences: List[str], term: str, answer: str) -> str:
     term = (term or "").strip()
     answer = (answer or "").strip()
 
-    # candidates: (score, idx)
-    cands: List[Tuple[float, int]] = []
+    scored: List[Tuple[float, int]] = []
     for i, s in enumerate(sentences):
         ss = _normalize_ws(s)
         if len(ss) < 10:
             continue
 
         score = 0.0
-        if term and _contains_term(ss, term):
+        if term and _contains(ss, term):
             score += 5.0
-        if answer and _contains_term(ss, answer):
+        if answer and _contains(ss, answer):
             score += 3.0
 
-        # reward richer sentences a bit (but not too long)
+        # prefer “useful” instruction/definition-ish lines
+        if re.search(r"\b(need|must|earn|get|train|level|fight|buy|save|watch|avoid)\b", ss, re.IGNORECASE):
+            score += 0.7
+
+        # prefer medium length
         L = len(ss)
         if 40 <= L <= 180:
-            score += 1.0
-        elif L < 25:
-            score -= 0.5
-        elif L > 260:
-            score -= 0.5
-
-        # light reward for containing action-ish words (helps “do X to get Y” notes)
-        if re.search(r"\b(need|must|earn|get|train|level|fight|buy|save|watch)\b", ss, re.IGNORECASE):
-            score += 0.5
+            score += 0.7
+        elif L > 280:
+            score -= 0.6
 
         if score > 0:
-            cands.append((score, i))
+            scored.append((score, i))
 
-    if not cands:
-        # fallback: the longest “reasonable” sentence
-        best = max(range(len(sentences)), key=lambda i: min(len(_normalize_ws(sentences[i])), 300))
-        return _normalize_ws(sentences[best])
+    if not scored:
+        # fallback: pick a reasonable long sentence
+        best_i = max(range(len(sentences)), key=lambda k: min(len(_normalize_ws(sentences[k])), 300))
+        return _normalize_ws(sentences[best_i])[:420]
 
-    cands.sort(reverse=True)
-    _, best_i = cands[0]
+    scored.sort(reverse=True)
+    _, best_i = scored[0]
     s1 = _normalize_ws(sentences[best_i])
 
-    # optionally add a neighbor sentence if it adds context and is short enough
+    # optionally add a neighbor sentence for extra context
     s2 = ""
     for j in (best_i + 1, best_i - 1):
         if 0 <= j < len(sentences):
             cand = _normalize_ws(sentences[j])
-            if 20 <= len(cand) <= 200:
-                # don't duplicate if nearly the same
-                if cand.lower() not in s1.lower() and s1.lower() not in cand.lower():
-                    s2 = cand
-                    break
+            if 20 <= len(cand) <= 200 and cand.lower() not in s1.lower():
+                s2 = cand
+                break
 
-    if s2:
-        joined = f"{s1} {s2}"
-        return joined[:420].strip()
-    return s1[:420].strip()
+    joined = (s1 + (" " + s2 if s2 else "")).strip()
+    return joined[:420]
 
-# -----------------------------
-# Anti-leak / formatting
-# -----------------------------
+
+def _clue_key(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (s or "").lower()).strip()
+
 
 def _strip_answer_leak(clue: str, answer: str) -> str:
     clue = _normalize_ws(clue).strip(" .")
     if not clue:
         return ""
-    # hard cap length for UI
     if len(clue) > 140:
         clue = clue[:137].rstrip() + "…"
-    # If the answer appears verbatim (case-insensitive), reject.
+
+    # do not allow the full answer to appear
     if answer and re.search(r"\b" + re.escape(answer.lower()) + r"\b", clue.lower()):
         return ""
     return clue
 
-def _clue_key(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", (s or "").lower()).strip()
 
-# -----------------------------
-# OpenAI call (one per crossword)
-# -----------------------------
-
-_SYSTEM = """You write crossword clues that MUST be grounded in the provided notes only.
+_SYSTEM = """You write crossword clues grounded STRICTLY in the provided evidence text.
 
 Rules:
-- Use ONLY the evidence text provided for each answer. No outside facts.
-- Clues must reflect the specific role/meaning in the notes (contextual).
-- Do NOT include the answer text (or obvious variants) in the clue.
-- Keep clues short (6–12 words typically), plain English, no quotes.
-- Prefer actionable/role-based clues: e.g., "boss in the desert area", "items saved for selling later".
-- If evidence is too weak, still write a clue using only what's there (do not hallucinate).
-Return strict JSON only.
+- Use ONLY the evidence text provided for each answer. No outside knowledge.
+- The clue must match what the answer means IN THIS TEXT specifically (contextual).
+- Do NOT include the answer word (or obvious variants) in the clue.
+- Keep it short and natural (usually 6–12 words).
+- Prefer role-based clues: "boss in the desert", "items saved for selling later", "NPC you buy from".
+Return ONLY valid JSON. No extra text.
 """
+
+_USER_RULES = [
+    "Return JSON in this exact shape: {\"clues\": [{\"answer\": \"...\", \"clue\": \"...\"}, ...]}",
+    "Write one clue per item.",
+    "Use only the evidence string for each item.",
+    "Do not output any explanation or markdown."
+]
+
 
 def build_ai_clue_map(
     sentences: List[str],
     term_map: Dict[str, str],
     answers: List[str],
 ) -> Dict[str, str]:
-    """
-    Build {ANSWER: clue} using ONE model call.
-    """
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    api_key = (os.getenv("OPENAI_API_KEY") or "").strip()
     if not api_key:
-        # No key => no AI clues
+        # No key => cannot generate AI clues
+        print("[ai_clues] OPENAI_API_KEY is missing", flush=True)
         return {}
 
-    model = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+    model = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip() or "gpt-4o-mini"
 
-    # Build items with evidence
+    # Build items list with evidence
     items = []
     for ans in answers:
         term = (term_map.get(ans) or ans).strip()
-        evidence = _pick_evidence(sentences, term=term, answer=ans)
-        if not evidence:
+        ev = _pick_evidence(sentences, term=term, answer=ans)
+        if not ev:
             continue
-        items.append({"answer": ans, "evidence": evidence})
+        items.append({"answer": ans, "evidence": ev})
 
     if not items:
+        print("[ai_clues] No evidence items built", flush=True)
         return {}
 
-    user_payload = {
-        "task": "Write one crossword clue per item, grounded in evidence only.",
-        "items": items,
-        "output_schema": {"clues": [{"answer": "STRING", "clue": "STRING"}]},
+    payload = {
+        "rules": _USER_RULES,
+        "items": items
     }
 
-    # Call OpenAI (supports new SDK, with fallback)
-    raw_text = None
+    # Call OpenAI with the most stable endpoint
     try:
-        from openai import OpenAI  # type: ignore
         client = OpenAI(api_key=api_key)
-        resp = client.responses.create(
+        resp = client.chat.completions.create(
             model=model,
-            input=[
+            temperature=0.2,
+            messages=[
                 {"role": "system", "content": _SYSTEM},
-                {"role": "user", "content": json.dumps(user_payload)},
+                {"role": "user", "content": json.dumps(payload)},
             ],
             response_format={"type": "json_object"},
         )
-        raw_text = resp.output_text
-    except Exception:
-        # fallback path for older SDKs
-        try:
-            import openai  # type: ignore
-            openai.api_key = api_key
-            resp = openai.ChatCompletion.create(
-                model=model,
-                messages=[
-                    {"role": "system", "content": _SYSTEM},
-                    {"role": "user", "content": json.dumps(user_payload)},
-                ],
-                temperature=0.2,
-            )
-            raw_text = resp["choices"][0]["message"]["content"]
-        except Exception:
-            return {}
-
-    if not raw_text:
+        raw = resp.choices[0].message.content or ""
+    except Exception as e:
+        print(f"[ai_clues] OpenAI call failed: {type(e).__name__}: {e}", flush=True)
         return {}
 
-    # Parse + clean + dedupe
+    if not raw:
+        print("[ai_clues] OpenAI returned empty content", flush=True)
+        return {}
+
+    # Parse JSON
     try:
-        data = json.loads(raw_text)
-    except Exception:
+        data = json.loads(raw)
+    except Exception as e:
+        print(f"[ai_clues] JSON parse failed: {type(e).__name__}: {e}. Raw starts: {raw[:200]!r}", flush=True)
         return {}
 
     out: Dict[str, str] = {}
     used = set()
+    allowed = {a.upper() for a in answers}
 
     for row in (data.get("clues") or []):
         ans = str(row.get("answer") or "").strip().upper()
         clue = str(row.get("clue") or "").strip()
-        if not ans or ans not in set(a.upper() for a in answers):
+
+        if not ans or ans not in allowed:
             continue
 
         clue = _strip_answer_leak(clue, ans)
         if not clue or len(clue) < 6:
             continue
 
-        # no repeated identical-ish clues
         k = _clue_key(clue)
         if not k or k in used:
             continue
         used.add(k)
         out[ans] = clue
 
+    print(f"[ai_clues] Generated {len(out)}/{len(items)} clues using model={model}", flush=True)
     return out
