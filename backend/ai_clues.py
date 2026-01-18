@@ -2,7 +2,6 @@ import json
 import os
 import re
 from typing import Dict, List, Tuple
-
 from openai import OpenAI
 
 
@@ -39,20 +38,21 @@ def _pick_evidence(sentences: List[str], term: str, answer: str) -> str:
         if answer and _contains(ss, answer):
             score += 3.0
 
+        # reward instruction/guide-like evidence
         if re.search(r"\b(need|must|earn|get|train|level|fight|buy|save|watch|avoid)\b", ss, re.IGNORECASE):
             score += 0.7
 
         L = len(ss)
-        if 40 <= L <= 180:
-            score += 0.7
-        elif L > 280:
+        if 40 <= L <= 200:
+            score += 0.6
+        elif L > 300:
             score -= 0.6
 
         if score > 0:
             scored.append((score, i))
 
     if not scored:
-        best_i = max(range(len(sentences)), key=lambda k: min(len(_normalize_ws(sentences[k])), 300))
+        best_i = max(range(len(sentences)), key=lambda k: min(len(_normalize_ws(sentences[k])), 320))
         return _normalize_ws(sentences[best_i])[:420]
 
     scored.sort(reverse=True)
@@ -63,7 +63,7 @@ def _pick_evidence(sentences: List[str], term: str, answer: str) -> str:
     for j in (best_i + 1, best_i - 1):
         if 0 <= j < len(sentences):
             cand = _normalize_ws(sentences[j])
-            if 20 <= len(cand) <= 200 and cand.lower() not in s1.lower():
+            if 20 <= len(cand) <= 220 and cand.lower() not in s1.lower():
                 s2 = cand
                 break
 
@@ -81,6 +81,8 @@ def _strip_answer_leak(clue: str, answer: str) -> str:
         return ""
     if len(clue) > 140:
         clue = clue[:137].rstrip() + "…"
+
+    # do not allow full answer to appear
     if answer and re.search(r"\b" + re.escape(answer.lower()) + r"\b", clue.lower()):
         return ""
     return clue
@@ -92,8 +94,9 @@ Rules:
 - Use ONLY the evidence text provided for each answer. No outside knowledge.
 - The clue must match what the answer means IN THIS TEXT specifically (contextual).
 - Do NOT include the answer word (or obvious variants) in the clue.
+- Do NOT use names when the answer is a name; describe it indirectly.
 - Keep it short and natural (usually 6–12 words).
-- Prefer role-based clues: "boss in the desert", "items saved for selling later", "NPC you buy from".
+- Prefer role-based clues: "boss in the desert", "items saved for selling later".
 Return ONLY valid JSON. No extra text.
 """
 
