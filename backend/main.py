@@ -6,6 +6,8 @@ import re
 import random
 import hashlib
 import time
+import os
+import nltk
 
 # --- import YOUR existing modules (from backend/src/) ---
 from src.ingest import build_doc
@@ -15,6 +17,34 @@ from src.clues import make_clue
 from src.numbering import compute_numbers, number_map
 from fastapi.middleware.cors import CORSMiddleware
 app = FastAPI()
+
+# -----------------------------
+# NLTK data bootstrap (Render-safe)
+# -----------------------------
+NLTK_DATA_DIR = os.path.join(os.path.dirname(__file__), ".nltk_data")
+os.makedirs(NLTK_DATA_DIR, exist_ok=True)
+
+# Tell NLTK to look here first
+if NLTK_DATA_DIR not in nltk.data.path:
+    nltk.data.path.insert(0, NLTK_DATA_DIR)
+
+def _ensure_nltk_resource(resource: str):
+    """
+    Ensure an NLTK resource exists in production.
+    Examples:
+      - 'corpora/wordnet'
+      - 'corpora/omw-1.4'
+    """
+    try:
+        nltk.data.find(resource)
+    except LookupError:
+        # Download into our local writable folder
+        nltk.download(resource.split("/", 1)[1], download_dir=NLTK_DATA_DIR, quiet=True)
+
+# WordNet needs both of these in many setups:
+_ensure_nltk_resource("corpora/wordnet")
+_ensure_nltk_resource("corpora/omw-1.4")
+
 
 origins = [
     "http://localhost:3000",                 # local dev frontend
