@@ -6,51 +6,23 @@ import re
 import random
 import hashlib
 import time
-import os
-import nltk
 
-# --- import YOUR existing modules (from backend/src/) ---
+# --- your existing modules ---
 from src.ingest import build_doc
 from src.concepts import extract_concepts
 from src.crossword import generate_crossword
-from src.clues import make_clue
 from src.numbering import compute_numbers, number_map
-from fastapi.middleware.cors import CORSMiddleware
+
+# NEW: AI clue generator
+from src.ai_clues import build_ai_clue_map
+
 app = FastAPI()
 
-# -----------------------------
-# NLTK data bootstrap (Render-safe)
-# -----------------------------
-NLTK_DATA_DIR = os.path.join(os.path.dirname(__file__), ".nltk_data")
-os.makedirs(NLTK_DATA_DIR, exist_ok=True)
-
-# Tell NLTK to look here first
-if NLTK_DATA_DIR not in nltk.data.path:
-    nltk.data.path.insert(0, NLTK_DATA_DIR)
-
-def _ensure_nltk_resource(resource: str):
-    """
-    Ensure an NLTK resource exists in production.
-    Examples:
-      - 'corpora/wordnet'
-      - 'corpora/omw-1.4'
-    """
-    try:
-        nltk.data.find(resource)
-    except LookupError:
-        # Download into our local writable folder
-        nltk.download(resource.split("/", 1)[1], download_dir=NLTK_DATA_DIR, quiet=True)
-
-# WordNet needs both of these in many setups:
-_ensure_nltk_resource("corpora/wordnet")
-_ensure_nltk_resource("corpora/omw-1.4")
-
-
 origins = [
-    "http://localhost:3000",                 # local dev frontend
-    "https://crosswordnotes-com2.vercel.app", # your deployed frontend
-    "https://crosswordnotes.com",            # custom domain (later)
-    "https://www.crosswordnotes.com",        # custom domain (later)
+    "http://localhost:3000",
+    "https://crosswordnotes-com2.vercel.app",
+    "https://crosswordnotes.com",
+    "https://www.crosswordnotes.com",
 ]
 
 app.add_middleware(
@@ -61,10 +33,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# CORS so your Next.js frontend can call the backend during dev/prod
+# if you want totally open CORS during early dev, keep this
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # tighten later if you want
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -74,10 +46,10 @@ class GenerateIn(BaseModel):
     text: str
     n_terms: int
 
+# -----------------------------
+# Helpers
+# -----------------------------
 
-# -----------------------------
-# Helpers copied/adapted from your old Streamlit app
-# -----------------------------
 STOPWORDS = {
     "the","and","or","to","of","in","a","an","is","it","that","this","with","for","on","as","at",
     "be","are","was","were","been","being","i","you","he","she","they","we","me","my","your","our",
@@ -85,16 +57,6 @@ STOPWORDS = {
     "will","would","can","could","should","may","might","must","just","like","same","also","very",
     "what","when","where","why","how","who","whom","which","their","them","his","her","its"
 }
-
-BAD_CLUE_START = {
-    "of","and","or","to","then","because","if","so","but","while","when","from","with","without","into","over","under"
-}
-
-SAFE = [
-    "PUZZLE","STUDY","NOTES","LEARN","REVIEW","TOPIC","TERM","IDEA","FACT","QUIZ",
-    "GRADE","CLASS","BOOK","CHAPTER","MEMORY","SKILL","LOGIC","PROBLEM","METHOD","SYSTEM",
-    "ANSWER","CLUE","GRID","SQUARE","LETTER","ACROSS","DOWN","SOLVE","CHECK","READ"
-]
 
 def _fast_hash(s: str) -> str:
     return hashlib.sha1((s or "").encode("utf-8", errors="ignore")).hexdigest()
@@ -122,24 +84,6 @@ def extract_fallback_words(text: str, limit: int = 2000):
         freq[w] = freq.get(w, 0) + 1
     ranked = sorted(freq.keys(), key=lambda w: (freq[w], len(w)), reverse=True)
     return [w.upper() for w in ranked[:limit]]
-
-def clean_clue(s: str) -> str:
-    s = re.sub(r"\s+", " ", (s or "").strip())
-    s = s.strip(" .")
-    if len(s) > 140:
-        s = s[:137].rstrip() + "…"
-    bad = {
-        "term from the notes",
-        "term from notes",
-        "key term from the notes",
-        "important concept described in the notes",
-        "important concept described in the notes (2 words)",
-        "definition unavailable",
-    }
-    low = s.lower()
-    if low in bad or "term from your notes" in low or "definition unavailable" in low:
-        return ""
-    return s
 
 def is_filled(grid, r, c):
     return 0 <= r < len(grid) and 0 <= c < len(grid[0]) and grid[r][c] is not None
@@ -221,44 +165,6 @@ def _shift_placed_inplace(placed, roff: int, coff: int):
         p.col -= coff
     return placed
 
-def _clue_key(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", (s or "").lower()).strip()
-
-def build_real_clue_map(sentences, term_map: dict, answers: List[str]) -> dict:
-    clue_map = {}
-    used = set()
-
-    for ans in answers:
-        term = (term_map.get(ans) or ans).strip()
-        word_count = max(1, len(re.findall(r"[A-Za-z]+", term)))
-        is_abbr = False
-
-        clue = make_clue(
-            sentences=sentences,
-            term=term,
-            answer=ans,
-            word_count=word_count,
-            is_abbr=is_abbr,
-        )
-        clue = clean_clue(clue)
-        if not clue:
-            continue
-        if len(clue) < 10:
-            continue
-        if clue.count("(") != clue.count(")"):
-            continue
-        first = clue.split(" ", 1)[0].lower()
-        if first in BAD_CLUE_START:
-            continue
-
-        k = _clue_key(clue)
-        if not k or k in used:
-            continue
-        used.add(k)
-        clue_map[ans] = clue
-
-    return clue_map
-
 def _sizes_for_n(n: int):
     if n <= 18:
         return [15, 17]
@@ -269,7 +175,6 @@ def _sizes_for_n(n: int):
     return [21, 23]
 
 def _tries_levels_for_n(n: int):
-    # tuned for speed
     if n <= 18:
         return [35, 60, 90]
     if n <= 30:
@@ -277,19 +182,13 @@ def _tries_levels_for_n(n: int):
     return [70, 120, 170]
 
 def force_generate_best_effort(text: str, target_n: int):
-    """
-    Best-effort generator:
-    - Prefer real extracted concepts + real words from the notes
-    - Only use SAFE filler as a last resort
-    - Keep hard time budget
-    """
     text = (text or "").strip()
     if not text:
         text = "Crossword puzzle generated from notes."
 
     requested = max(2, min(69, int(target_n)))
 
-    # caps identical
+    # caps identical to your current logic
     text_len = len(text)
     capped_target = requested
     if text_len < 250 and capped_target > 18:
@@ -307,17 +206,13 @@ def force_generate_best_effort(text: str, target_n: int):
     except Exception:
         sentences = split_sentences(text)
 
-    # concepts (spaCy-based in your src/concepts.py)
-    # If this fails, we still proceed with fallback word extraction.
+    # concepts
     try:
         raw = extract_concepts(text, top_k=max(420, capped_target * 30))
     except Exception:
         raw = []
 
     # Build candidates in strict priority order:
-    # 1) extracted concepts (dedup by normalized answer, keep best scoring term)
-    # 2) fallback frequent words from the actual text
-    # 3) SAFE filler LAST
     best_term_for: Dict[str, Tuple[float, str]] = {}
     ordered: List[str] = []
     seen_order = set()
@@ -349,7 +244,7 @@ def force_generate_best_effort(text: str, target_n: int):
         candidates.append(ans)
         term_map[ans] = term
 
-    # Fallback words from the user's text (still higher priority than SAFE)
+    # fallback words from the actual text
     seen = set(term_map.keys())
     for w in extract_fallback_words(text, limit=3000):
         if w in seen:
@@ -360,22 +255,17 @@ def force_generate_best_effort(text: str, target_n: int):
         candidates.append(w)
         term_map[w] = w
 
-    # SAFE last resort only
-    for w in SAFE:
-        if w not in seen:
-            candidates.append(w)
-            term_map[w] = w
-            seen.add(w)
+    # IMPORTANT: no SAFE filler now (AI-only clues must stay grounded)
+    # So if the user text is too small, we just generate fewer answers.
 
-    # Generate clues for candidates (this is expensive, so only do a window)
-    # Speed trick: only attempt clue generation on the first N candidates.
-    # (If notes are huge, candidates can be thousands.)
+    # window for speed
     window = max(250, capped_target * 40)
     candidates_window = candidates[:window]
 
-    clue_map_all = build_real_clue_map(sentences, term_map, candidates_window)
-    eligible = [a for a in candidates_window if a in clue_map_all]
+    # AI clue map (ONE call)
+    clue_map_all = build_ai_clue_map(sentences, term_map, candidates_window)
 
+    eligible = [a for a in candidates_window if a in clue_map_all]
     eligible_count = len(eligible)
     used_target = capped_target
 
