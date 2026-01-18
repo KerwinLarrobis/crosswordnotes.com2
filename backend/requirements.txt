@@ -1,15 +1,16 @@
 fastapi==0.128.0
 uvicorn[standard]==0.40.0
 
-# spaCy stack (pin numpy <2 to avoid binary mismatch)
-spacy==3.7.5
+# term extraction / NLP (no spaCy)
 numpy<2.0
-
-# other deps you use
 nltk
 yake
 scikit-learn
 pandas
+
+# document parsing
 python-docx
 pdfminer.six
+
+# optional (only keep if you actually use it in code)
 redis
