@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -e
 
-python -m nltk.downloader -d /opt/render/nltk_data wordnet omw-1.4
-python -m spacy download en_core_web_sm
+# AI-only clue system: no spaCy / no WordNet needed.
+# Keep setup minimal so builds are fast and reliable.
+echo "render_setup.sh: OK (no extra NLP downloads)"
