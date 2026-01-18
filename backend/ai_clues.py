@@ -20,6 +20,9 @@ def _contains(sent: str, token: str) -> bool:
 
 
 def _pick_evidence(sentences: List[str], term: str, answer: str) -> str:
+    """
+    Pick evidence that mentions the term/answer and is definition/statement heavy.
+    """
     if not sentences:
         return ""
 
@@ -34,41 +37,47 @@ def _pick_evidence(sentences: List[str], term: str, answer: str) -> str:
 
         score = 0.0
         if term and _contains(ss, term):
-            score += 5.0
+            score += 6.0
         if answer and _contains(ss, answer):
             score += 3.0
 
-        # reward instruction/guide-like evidence
-        if re.search(r"\b(need|must|earn|get|train|level|fight|buy|save|watch|avoid)\b", ss, re.IGNORECASE):
-            score += 0.7
+        # Prefer definitional / instructional language
+        if re.search(r"\b(is|means|defined|property|represents|equal|opposite|sum|net force)\b", ss, re.IGNORECASE):
+            score += 1.3
+        if re.search(r"\b(need|must|accelerate|push|pull|resistance|add up)\b", ss, re.IGNORECASE):
+            score += 0.8
+
+        if ":" in ss and len(ss) <= 140:
+            score += 0.8
 
         L = len(ss)
-        if 40 <= L <= 200:
+        if 40 <= L <= 210:
             score += 0.6
-        elif L > 300:
-            score -= 0.6
+        elif L > 320:
+            score -= 0.7
 
         if score > 0:
             scored.append((score, i))
 
     if not scored:
         best_i = max(range(len(sentences)), key=lambda k: min(len(_normalize_ws(sentences[k])), 320))
-        return _normalize_ws(sentences[best_i])[:420]
+        return _normalize_ws(sentences[best_i])[:520]
 
     scored.sort(reverse=True)
     _, best_i = scored[0]
     s1 = _normalize_ws(sentences[best_i])
 
+    # optionally add a neighbor sentence
     s2 = ""
     for j in (best_i + 1, best_i - 1):
         if 0 <= j < len(sentences):
             cand = _normalize_ws(sentences[j])
-            if 20 <= len(cand) <= 220 and cand.lower() not in s1.lower():
+            if 20 <= len(cand) <= 240 and cand.lower() not in s1.lower():
                 s2 = cand
                 break
 
     joined = (s1 + (" " + s2 if s2 else "")).strip()
-    return joined[:420]
+    return joined[:520]
 
 
 def _clue_key(s: str) -> str:
@@ -81,30 +90,55 @@ def _strip_answer_leak(clue: str, answer: str) -> str:
         return ""
     if len(clue) > 140:
         clue = clue[:137].rstrip() + "…"
-
-    # do not allow full answer to appear
     if answer and re.search(r"\b" + re.escape(answer.lower()) + r"\b", clue.lower()):
         return ""
     return clue
 
 
-_SYSTEM = """You write crossword clues grounded STRICTLY in the provided evidence text.
+def _clue_supported_by_evidence(clue: str, evidence: str) -> bool:
+    """
+    Simple grounding check:
+    at least one meaningful word from clue must appear in evidence.
+    """
+    if not clue or not evidence:
+        return False
+    ev = evidence.lower()
 
-Rules:
-- Use ONLY the evidence text provided for each answer. No outside knowledge.
-- The clue must match what the answer means IN THIS TEXT specifically (contextual).
+    words = re.findall(r"[a-z]{4,}", clue.lower())
+    if not words:
+        return False
+
+    # ignore very common filler
+    ignore = {"this", "that", "with", "from", "when", "what", "where", "which", "their", "there", "into"}
+    words = [w for w in words if w not in ignore]
+
+    # require at least one meaningful overlap
+    return any(w in ev for w in words[:8])
+
+
+_SYSTEM = """You write crossword clues grounded STRICTLY in the provided evidence.
+
+Non-negotiable rules:
+- Use ONLY the evidence text for each answer. Do not use outside knowledge.
+- Do not introduce facts not explicitly supported by the evidence.
+- If the evidence does not support a clue for an item, output an empty clue string for that item.
 - Do NOT include the answer word (or obvious variants) in the clue.
-- Do NOT use names when the answer is a name; describe it indirectly.
-- Keep it short and natural (usually 6–12 words).
-- Prefer role-based clues: "boss in the desert", "items saved for selling later".
-Return ONLY valid JSON. No extra text.
+- Keep it short, natural, and specific to this text (usually 6–14 words).
+- Prefer role/context clues over dictionary definitions.
+
+Examples of the desired style:
+- "reason it's hard to move heavy objects"
+- "Greek letter meaning add forces together"
+- "push or pull that causes acceleration"
+Return ONLY valid JSON.
 """
 
 _USER_RULES = [
-    "Return JSON in this exact shape: {\"clues\": [{\"answer\": \"...\", \"clue\": \"...\"}, ...]}",
-    "Write one clue per item.",
+    "Return JSON: {\"clues\": [{\"answer\": \"...\", \"clue\": \"...\"}, ...]}",
+    "One clue per item.",
     "Use only the evidence string for each item.",
-    "Do not output any explanation or markdown."
+    "If you cannot write a supported clue, set clue to \"\".",
+    "No explanation, no markdown."
 ]
 
 
@@ -121,12 +155,14 @@ def build_ai_clue_map(
     model = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip() or "gpt-4o-mini"
 
     items = []
+    evidence_map: Dict[str, str] = {}
     for ans in answers:
         term = (term_map.get(ans) or ans).strip()
         ev = _pick_evidence(sentences, term=term, answer=ans)
         if not ev:
             continue
         items.append({"answer": ans, "evidence": ev})
+        evidence_map[ans.upper()] = ev
 
     if not items:
         print("[ai_clues] No evidence items built", flush=True)
@@ -138,7 +174,7 @@ def build_ai_clue_map(
         client = OpenAI(api_key=api_key)
         resp = client.chat.completions.create(
             model=model,
-            temperature=0.2,
+            temperature=0.15,
             messages=[
                 {"role": "system", "content": _SYSTEM},
                 {"role": "user", "content": json.dumps(payload)},
@@ -171,8 +207,17 @@ def build_ai_clue_map(
         if not ans or ans not in allowed:
             continue
 
+        # allow empty clue when model can't support it
+        if not clue:
+            continue
+
         clue = _strip_answer_leak(clue, ans)
         if not clue or len(clue) < 6:
+            continue
+
+        ev = evidence_map.get(ans, "")
+        if not _clue_supported_by_evidence(clue, ev):
+            # reject unsupported phrasing
             continue
 
         k = _clue_key(clue)
