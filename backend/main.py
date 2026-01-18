@@ -9,25 +9,15 @@ import time
 import os
 from collections import OrderedDict
 
-# your existing modules (keep these paths)
 from src.ingest import build_doc
 from src.concepts import extract_concepts
 from src.crossword import generate_crossword
 from src.numbering import compute_numbers, number_map
 
-# AI clue generator (lives next to this file)
 from ai_clues import build_ai_clue_map
 
 app = FastAPI()
 
-origins = [
-    "http://localhost:3000",
-    "https://crosswordnotes-com2.vercel.app",
-    "https://crosswordnotes.com",
-    "https://www.crosswordnotes.com",
-]
-
-# permissive CORS (keep if you want)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -41,26 +31,26 @@ class GenerateIn(BaseModel):
     n_terms: int
 
 # -----------------------------
-# FAST CACHE (huge speed win)
+# Cache (instant repeats)
 # -----------------------------
 _CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
-_CACHE_MAX = 250  # keep last N responses
-
-def _cache_get(key: str):
-    v = _CACHE.get(key)
-    if v is None:
-        return None
-    _CACHE.move_to_end(key)
-    return v
-
-def _cache_set(key: str, value: Dict[str, Any]):
-    _CACHE[key] = value
-    _CACHE.move_to_end(key)
-    while len(_CACHE) > _CACHE_MAX:
-        _CACHE.popitem(last=False)
+_CACHE_MAX = 300
 
 def _cache_key(text: str, n_terms: int) -> str:
     return hashlib.sha1(f"{n_terms}:{text}".encode("utf-8", errors="ignore")).hexdigest()
+
+def _cache_get(k: str):
+    v = _CACHE.get(k)
+    if v is None:
+        return None
+    _CACHE.move_to_end(k)
+    return v
+
+def _cache_set(k: str, v: Dict[str, Any]):
+    _CACHE[k] = v
+    _CACHE.move_to_end(k)
+    while len(_CACHE) > _CACHE_MAX:
+        _CACHE.popitem(last=False)
 
 # -----------------------------
 # Extraction helpers (clean answers)
@@ -72,7 +62,6 @@ STOPWORDS = {
     "will","would","can","could","should","may","might","must","just","like","same","also","very",
     "what","when","where","why","how","who","whom","which","their","them","his","her","its"
 }
-
 STOP_TOKENS = {w.upper() for w in STOPWORDS} | {
     "THE","AND","OR","TO","OF","IN","A","AN","IS","IT","THAT","THIS","WITH","FOR","ON","AS","AT",
     "BE","ARE","WAS","WERE","WILL","WOULD","CAN","COULD","SHOULD","MAY","MIGHT","MUST",
@@ -93,25 +82,17 @@ def split_sentences(text: str) -> List[str]:
     return [p.strip() for p in parts if len(p.strip()) >= 10]
 
 def clean_token(tok: str) -> str:
-    t = re.sub(r"[^A-Za-z]", "", tok or "").upper()
-    return t
+    return re.sub(r"[^A-Za-z]", "", tok or "").upper()
 
 def pick_grid_answer_from_term(term: str) -> str:
-    """
-    Turn a phrase into ONE clean crossword answer token.
-    Example: "dagger skill to level 20" -> "DAGGER"
-    """
     if not term:
         return ""
-
     orig_tokens = re.findall(r"[A-Za-z]+", term)
     if not orig_tokens:
         return ""
-
     cleaned = [clean_token(t) for t in orig_tokens]
     cleaned = [t for t in cleaned if t and t not in STOP_TOKENS and t not in BANNED_GENERIC]
 
-    # prefer proper nouns (capitalized tokens in original phrase)
     proper = []
     for o in orig_tokens:
         if len(o) >= 3 and o[0].isupper():
@@ -132,7 +113,6 @@ def pick_grid_answer_from_term(term: str) -> str:
             pool2.append(w)
     pool = pool2
 
-    # prefer 4–10 letters, then longer specificity
     def score(w: str):
         L = len(w)
         size_bonus = 2 if 4 <= L <= 9 else 1 if 3 <= L <= 12 else 0
@@ -148,12 +128,8 @@ def pick_grid_answer_from_term(term: str) -> str:
     return ans
 
 def extract_proper_nouns_from_text(text: str) -> List[str]:
-    """
-    Pull capitalized tokens that often represent important names (Ourik, Skalador, Lich, Forstyll, Aberoth).
-    """
     toks = re.findall(r"\b[A-Z][a-z]{2,12}\b", text or "")
-    out = []
-    seen = set()
+    out, seen = [], set()
     for t in toks:
         u = clean_token(t)
         if u and u not in STOP_TOKENS and u not in BANNED_GENERIC and 3 <= len(u) <= 12:
@@ -162,10 +138,7 @@ def extract_proper_nouns_from_text(text: str) -> List[str]:
                 out.append(u)
     return out
 
-def extract_fallback_words(text: str, limit: int = 1500) -> List[str]:
-    """
-    If YAKE misses something, fall back to frequent words in the text.
-    """
+def extract_fallback_words(text: str, limit: int = 1000) -> List[str]:
     words = re.findall(r"[A-Za-z]{3,12}", (text or "").lower())
     freq: Dict[str, int] = {}
     for w in words:
@@ -179,7 +152,7 @@ def extract_fallback_words(text: str, limit: int = 1500) -> List[str]:
     return ranked[:limit]
 
 # -----------------------------
-# Crossword scoring helpers
+# Grid scoring / cleanup
 # -----------------------------
 def is_filled(grid, r, c):
     return 0 <= r < len(grid) and 0 <= c < len(grid[0]) and grid[r][c] is not None
@@ -230,15 +203,10 @@ def crop_grid_to_square(grid, pad: int = 0):
     if not filled:
         return grid, 0, 0
 
-    min_r = min(r for r, _ in filled)
-    max_r = max(r for r, _ in filled)
-    min_c = min(c for _, c in filled)
-    max_c = max(c for _, c in filled)
-
-    min_r = max(0, min_r - pad)
-    min_c = max(0, min_c - pad)
-    max_r = min(R - 1, max_r + pad)
-    max_c = min(C - 1, max_c + pad)
+    min_r = max(0, min(r for r, _ in filled) - pad)
+    max_r = min(R - 1, max(r for r, _ in filled) + pad)
+    min_c = max(0, min(c for _, c in filled) - pad)
+    max_c = min(C - 1, max(c for _, c in filled) + pad)
 
     cropped = [row[min_c:max_c + 1] for row in grid[min_r:max_r + 1]]
     h, w = len(cropped), len(cropped[0])
@@ -262,79 +230,79 @@ def _shift_placed_inplace(placed, roff: int, coff: int):
     return placed
 
 # -----------------------------
-# Speed-tuned search parameters
+# FASTEST settings
 # -----------------------------
 def _sizes_for_n(n: int):
-    # single size each -> much faster
+    # single size per bucket (fastest)
     if n <= 18:
         return [15]
     if n <= 30:
         return [17]
-    return [19]
+    if n <= 42:
+        return [19]
+    return [21]
 
 def _tries_levels_for_n(n: int):
-    # reduced -> much faster
+    # aggressive reduction; stops "forever"
     if n <= 18:
-        return [20, 35]
+        return [10, 18]
     if n <= 30:
-        return [25, 45]
-    return [30, 55]
+        return [12, 22]
+    if n <= 42:
+        return [14, 26]
+    return [16, 30]
 
 def _seed_from_text_and_n(text: str, n: int) -> int:
     h = hashlib.sha1(f"{n}:{text}".encode("utf-8", errors="ignore")).hexdigest()
     return int(h[:8], 16)
 
 # -----------------------------
-# Core generation
+# Two-pass generation (FAST)
+# 1) Place words -> get grid
+# 2) AI clues ONLY for placed answers
 # -----------------------------
 def force_generate_best_effort(text: str, target_n: int):
     text = (text or "").strip()
-    if not text:
-        text = "Crossword puzzle generated from notes."
-
     requested = max(2, min(69, int(target_n)))
 
-    # cap target by text length (keeps quality and speed sane)
-    text_len = len(text)
+    # Hard cap for performance on 0.5 CPU:
+    # You can raise this later when you upgrade CPU.
+    # This prevents "literally forever".
     capped_target = requested
-    if text_len < 250 and capped_target > 18:
-        capped_target = 18
-    if text_len < 120 and capped_target > 12:
-        capped_target = 12
+    if capped_target > 48:
+        capped_target = 48
 
-    # time budget
-    TIME_BUDGET = 0.60 if capped_target <= 18 else 0.95 if capped_target <= 30 else 1.25
+    # Time budget (hard stop)
+    # On 0.5 CPU, >40 placements can explode; this forces best-effort return.
+    TIME_BUDGET = 0.90 if capped_target <= 18 else 1.20 if capped_target <= 30 else 1.55 if capped_target <= 42 else 1.85
     t0 = time.perf_counter()
 
-    # sentences
+    # Sentences for evidence
     try:
         doc = build_doc(text)
         sentences = getattr(doc, "sentences", None) or split_sentences(text)
     except Exception:
         sentences = split_sentences(text)
 
-    # Extract YAKE concepts
+    # Concepts from YAKE
     try:
-        raw = extract_concepts(text, top_k=max(200, capped_target * 18))
+        raw = extract_concepts(text, top_k=max(220, capped_target * 18))
     except Exception:
         raw = []
 
-    # Candidate building:
-    # - prioritize proper nouns from text (names/bosses/NPCs)
-    # - then YAKE concepts (mapped to clean single-token answers)
-    # - then fallback frequent words
+    # Build candidate answers and term_map (phrase for evidence)
     candidates: List[str] = []
     term_map: Dict[str, str] = {}
     seen = set()
 
-    # 1) proper nouns first
+    # Proper nouns first (huge quality win)
     for pn in extract_proper_nouns_from_text(text):
         if pn not in seen:
             seen.add(pn)
             candidates.append(pn)
             term_map[pn] = pn
 
-    # 2) YAKE concepts
+    # YAKE terms -> clean single-word answers
     best_term_for: Dict[str, Tuple[float, str]] = {}
     ordered: List[str] = []
     seen_order = set()
@@ -343,16 +311,13 @@ def force_generate_best_effort(text: str, target_n: int):
         term = str(getattr(concept, "term", "")).strip()
         if not term:
             continue
-
         ans = pick_grid_answer_from_term(term)
         if not ans:
             continue
-
         score = float(getattr(concept, "score", 0.0))
         prev = best_term_for.get(ans)
         if prev is None or score > prev[0]:
             best_term_for[ans] = (score, term)
-
         if ans not in seen_order:
             ordered.append(ans)
             seen_order.add(ans)
@@ -364,8 +329,8 @@ def force_generate_best_effort(text: str, target_n: int):
             candidates.append(ans)
             term_map[ans] = term
 
-    # 3) fallback words
-    for w in extract_fallback_words(text, limit=1200):
+    # Fallback words (only if needed)
+    for w in extract_fallback_words(text, limit=800):
         if w in seen:
             continue
         if len(w) < 3 or len(w) > 12:
@@ -376,21 +341,14 @@ def force_generate_best_effort(text: str, target_n: int):
         candidates.append(w)
         term_map[w] = w
 
-    # BIG speed win: only send ~6x target to AI, not hundreds
-    window = max(45, capped_target * 6)
-    candidates_window = candidates[:window]
+    # If we have too few candidates, bail
+    if len(candidates) < 2:
+        return None, None, {}, requested, capped_target, 0
 
-    # AI clue map (ONE call)
-    clue_map_all = build_ai_clue_map(sentences, term_map, candidates_window)
-
-    eligible = [a for a in candidates_window if a in clue_map_all]
-    eligible_count = len(eligible)
-
-    if eligible_count < 2:
-        return None, None, clue_map_all, requested, capped_target, eligible_count
-
-    # don't demand more than we can clue
-    capped_target = min(capped_target, eligible_count)
+    # Use a moderate pool for placement (no AI yet!)
+    # This matters a lot for speed.
+    pool_window = max(120, capped_target * 8)
+    pool = candidates[:pool_window]
 
     sizes = _sizes_for_n(capped_target)
     tries_levels = _tries_levels_for_n(capped_target)
@@ -399,18 +357,19 @@ def force_generate_best_effort(text: str, target_n: int):
     best = None
     best_score = None
 
+    # Placement pass
     for size in sizes:
         rng = random.Random(base_seed ^ (size * 131))
-        pool = eligible[:]
-        rng.shuffle(pool)
+        pool_shuf = pool[:]
+        rng.shuffle(pool_shuf)
 
-        pairs = [(a, "") for a in pool[:capped_target]]
-        if len(pairs) < 2:
-            continue
+        # choose the initial set we try to place
+        # (generate_crossword will pick subset if it can't place all)
+        pairs = [(a, "") for a in pool_shuf[:capped_target]]
 
         for tries in tries_levels:
             if time.perf_counter() - t0 > TIME_BUDGET and best is not None:
-                return (*best, requested, capped_target, eligible_count)
+                break
 
             grid, placed = generate_crossword(pairs, size=size, max_words=capped_target, tries=tries)
             if not placed:
@@ -425,16 +384,26 @@ def force_generate_best_effort(text: str, target_n: int):
             inter = count_intersections(grid2)
             fill = filled_count(grid2)
             side = len(grid2)
-            score = (inter, len(placed2), fill, -side)
+            score = (len(placed2), inter, fill, -side)
 
             if best is None or score > best_score:
-                best = (grid2, placed2, clue_map_all)
+                best = (grid2, placed2)
                 best_score = score
 
-    if best is None:
-        return None, None, clue_map_all, requested, capped_target, eligible_count
+        if time.perf_counter() - t0 > TIME_BUDGET and best is not None:
+            break
 
-    return (*best, requested, capped_target, eligible_count)
+    if best is None:
+        return None, None, {}, requested, capped_target, 0
+
+    grid_best, placed_best = best
+
+    # SECOND PASS: AI clues only for placed answers (fastest + best)
+    placed_answers = [p.answer for p in placed_best]
+    clue_map = build_ai_clue_map(sentences, term_map, placed_answers)
+
+    eligible_count = len(clue_map)
+    return grid_best, placed_best, clue_map, requested, capped_target, eligible_count
 
 # -----------------------------
 # Routes
@@ -445,19 +414,14 @@ def health():
     model = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip() or "gpt-4o-mini"
     return {"ok": "true", "openai_key_set": key_set, "openai_model": model}
 
-@app.get("/")
-def root():
-    return {"message": "Backend is running. Go to /docs or POST /generate."}
-
 @app.post("/generate")
 def generate(inp: GenerateIn) -> Dict[str, Any]:
-    # cache first (huge speed win)
     ck = _cache_key(inp.text or "", int(inp.n_terms))
     cached = _cache_get(ck)
     if cached is not None:
         return cached
 
-    grid, placed, clue_map_all, requested, used_target, eligible_count = force_generate_best_effort(
+    grid, placed, clue_map, requested, used_target, eligible_count = force_generate_best_effort(
         inp.text, inp.n_terms
     )
 
@@ -480,9 +444,10 @@ def generate(inp: GenerateIn) -> Dict[str, Any]:
 
     across = []
     down = []
+
     for idx, p in enumerate(placed):
         num = mp.get((p.row, p.col), 0) or (900 + idx)
-        clue = clue_map_all.get(p.answer, "")
+        clue = clue_map.get(p.answer, "")
         if not clue:
             continue
         if p.direction == "ACROSS":
