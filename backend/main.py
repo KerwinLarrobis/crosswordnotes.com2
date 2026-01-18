@@ -13,8 +13,23 @@ from src.concepts import extract_concepts
 from src.crossword import generate_crossword
 from src.clues import make_clue
 from src.numbering import compute_numbers, number_map
-
+from fastapi.middleware.cors import CORSMiddleware
 app = FastAPI()
+
+origins = [
+    "http://localhost:3000",                 # local dev frontend
+    "https://crosswordnotes-com2.vercel.app", # your deployed frontend
+    "https://crosswordnotes.com",            # custom domain (later)
+    "https://www.crosswordnotes.com",        # custom domain (later)
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # CORS so your Next.js frontend can call the backend during dev/prod
 app.add_middleware(
