@@ -374,6 +374,14 @@ export default function Page() {
             border-top-color: rgba(0, 0, 0, 0.15);
           }
         }
+
+        /* Footer links match "small" style, but clickable */
+        .footerLinks a {
+          text-decoration: underline;
+        }
+        .footerLinks a:hover {
+          opacity: 0.8;
+        }
       `}</style>
 
       <h1 className="title">Notes → Crossword Puzzle</h1>
@@ -435,7 +443,6 @@ export default function Page() {
 
           <div style={{ height: 10 }} />
 
-          {/* RESTORED TIPS */}
           <div className="small">
             <b>Tips for better crosswords:</b>
             <ul>
@@ -443,16 +450,16 @@ export default function Page() {
                 <b>Paste more text</b> (a few paragraphs is ideal).
               </li>
               <li>
-                <b>Use definition-style notes</b>: “Inertia: resistance to changes in motion.”
+                <b>Use definition-style notes</b>: “Cache: a small, fast memory…”
               </li>
               <li>
-                <b>Include context</b> (examples, comparisons, and explanations).
+                <b>Include context</b> (examples, explanations, comparisons).
               </li>
               <li>
-                <b>Realistic answer count</b>: 15–30 tends to be fastest + densest.
+                <b>Choose a realistic answer count</b>: the app may cap if impossible.
               </li>
               <li>
-                For <b>40+</b>, it may take longer because the grid algorithm searches many layouts.
+                <b>Want denser puzzles?</b> 15–30 answers with medium-length notes works best.
               </li>
             </ul>
           </div>
@@ -478,9 +485,7 @@ export default function Page() {
               </>
             )}
 
-            {!puzzle && loading && (
-              <div style={{ height: 520, maxWidth: "100%" }} />
-            )}
+            {!puzzle && loading && <div style={{ height: 520, maxWidth: "100%" }} />}
 
             {loading && (
               <div className="loadingOverlay">
@@ -541,34 +546,65 @@ export default function Page() {
 
       <div className="hr" />
 
-      {/* RESTORED + UPDATED HOW TO PLAY */}
+      {/* HOW TO PLAY (restored to the earlier version) */}
       <h2 style={{ margin: "10px 0 6px 0", fontWeight: 900 }}>How to Play</h2>
       <div className="small">
         <b>Goal:</b> Fill the grid using the Across and Down clues.
         <br />
         <br />
-        <b>Typing:</b> Click a white square and type a letter (A–Z). Your cursor auto-advances.
-        <ul>
-          <li>
-            If you were typing <b>to the right</b>, it keeps moving right.
-          </li>
-          <li>
-            If you were typing <b>down</b>, it keeps moving down.
-          </li>
-          <li>
-            If you click a new square, it resets and will prefer <b>down</b> first.
-          </li>
-          <li>
-            Auto-advance only moves <b>right</b> or <b>down</b> (never up/left).
-          </li>
-          <li>
-            Typing in a filled cell <b>replaces</b> that letter.
-          </li>
-        </ul>
+        <b>Typing:</b> Click a white square and type a letter (A–Z). Your cursor auto-advances down (preferred) or right.
+        <br />
         <b>Reveal answers:</b> When ON, the solution letters show and your typed letters are hidden (not deleted).
         <br />
         <br />
-        <b>Performance note:</b> For 40+ answers, generation can be slower because the grid builder searches many possible layouts.
+        <b>Answer rules:</b>
+        <ul>
+          <li>
+            <b>Letters only:</b> Answers are stored as A–Z. Punctuation and symbols are removed.
+          </li>
+          <li>
+            <b>Multi-word answers:</b> Enter them as one continuous string (e.g., <b>BABY KEEM</b> → <b>BABYKEEM</b>).
+          </li>
+          <li>
+            <b>Capitalization:</b> Answers are shown/entered in uppercase.
+          </li>
+          <li>
+            <b>Clues:</b> Clues are generated from your notes. More explanatory text usually produces more accurate clues.
+          </li>
+          <li>
+            <b>Best-effort generation:</b> If your request is too large for the text, it builds the densest valid puzzle it can.
+          </li>
+        </ul>
+      </div>
+
+      {/* NEW FOOTER */}
+      <div className="hr" />
+      <div className="small" style={{ paddingBottom: 24 }}>
+        <div style={{ fontWeight: 900 }}>Notes to Crossword Generator</div>
+        <div>Turning study notes into interactive puzzles.</div>
+        <div style={{ height: 10 }} />
+        <div>© 2026 Kerwin Larrobis. All rights reserved.</div>
+        <div style={{ height: 6 }} />
+        <div className="footerLinks">
+          <a
+            href="https://www.linkedin.com/in/kerwin-larrobis-7485a2193/"
+            target="_blank"
+            rel="noreferrer"
+          >
+            LinkedIn
+          </a>{" "}
+          ·{" "}
+          <a href="https://github.com/KerwinLarrobis" target="_blank" rel="noreferrer">
+            GitHub
+          </a>{" "}
+          ·{" "}
+          <a href="mailto:kerwinjrlarrobis@gmail.com">Email</a>
+        </div>
+        <div style={{ height: 10 }} />
+        <div>
+          An independently developed software project by a Computer Science student at the University
+          of Florida.
+        </div>
       </div>
     </div>
   );
@@ -607,7 +643,13 @@ function CrosswordGrid({
 
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
+  // Direction memory:
+  // - If we last advanced RIGHT, keep going RIGHT.
+  // - If we last advanced DOWN, keep going DOWN.
+  // - Otherwise default prefer DOWN.
   const lastAdvanceDir = useRef<"right" | "down" | null>(null);
+
+  // Detect whether focus came from auto-advance vs manual click.
   const autoAdvancing = useRef(false);
 
   useEffect(() => {
@@ -648,7 +690,6 @@ function CrosswordGrid({
   function focusNextFrom(r: number, c: number) {
     const downOk = isWhite(r + 1, c);
     const rightOk = isWhite(r, c + 1);
-
     const pref = lastAdvanceDir.current;
 
     if (pref === "right") {
