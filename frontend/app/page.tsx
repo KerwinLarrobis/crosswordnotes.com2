@@ -497,6 +497,22 @@ export default function Page() {
           </div>
         </div>
 
+        <div style={{
+          width: "100%",
+          maxWidth: 728,
+          height: 90,
+          border: "1px dashed #999",
+          margin: "30px auto",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          fontSize: 14,
+          opacity: 0.6
+        }}>
+          Advertisement
+        </div>
+
+
         {/* CLUES COLUMN */}
         <div className="colClues" ref={cluesRef}>
           {puzzle && !loading && (
