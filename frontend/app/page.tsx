@@ -259,8 +259,6 @@ export default function Page() {
         }
 
         /* ---- Loader styles ---- */
-
-        /* 1) Classic spinner */
         .ldrSpinner {
           width: 26px;
           height: 26px;
@@ -269,8 +267,6 @@ export default function Page() {
           border-top-color: rgba(0, 0, 0, 0.85);
           animation: spin 0.8s linear infinite;
         }
-
-        /* 2) Three dots */
         .ldrDots {
           display: flex;
           gap: 6px;
@@ -290,8 +286,6 @@ export default function Page() {
         .ldrDots span:nth-child(3) {
           animation-delay: 0.3s;
         }
-
-        /* 3) “Classic” hourglass (CSS, not pixel-art) */
         .ldrHourglass {
           width: 22px;
           height: 22px;
@@ -375,7 +369,6 @@ export default function Page() {
           }
         }
 
-        /* Footer links match "small" style, but clickable */
         .footerLinks a {
           text-decoration: underline;
         }
@@ -546,7 +539,7 @@ export default function Page() {
 
       <div className="hr" />
 
-      {/* HOW TO PLAY (restored to the earlier version) */}
+      {/* How to Play (as-is from your last approved version) */}
       <h2 style={{ margin: "10px 0 6px 0", fontWeight: 900 }}>How to Play</h2>
       <div className="small">
         <b>Goal:</b> Fill the grid using the Across and Down clues.
@@ -577,7 +570,7 @@ export default function Page() {
         </ul>
       </div>
 
-      {/* NEW FOOTER */}
+      {/* Footer */}
       <div className="hr" />
       <div className="small" style={{ paddingBottom: 24 }}>
         <div style={{ fontWeight: 900 }}>Notes to Crossword Generator</div>
@@ -643,13 +636,12 @@ function CrosswordGrid({
 
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
-  // Direction memory:
-  // - If we last advanced RIGHT, keep going RIGHT.
-  // - If we last advanced DOWN, keep going DOWN.
-  // - Otherwise default prefer DOWN.
+  // Forward direction memory (typing)
   const lastAdvanceDir = useRef<"right" | "down" | null>(null);
 
-  // Detect whether focus came from auto-advance vs manual click.
+  // Reverse direction memory (backspace)
+  const lastBackDir = useRef<"left" | "up" | null>(null);
+
   const autoAdvancing = useRef(false);
 
   useEffect(() => {
@@ -675,8 +667,7 @@ function CrosswordGrid({
   }
 
   function focusCell(r: number, c: number) {
-    const k = `${r},${c}`;
-    const el = inputRefs.current[k];
+    const el = inputRefs.current[`${r},${c}`];
     if (el) {
       autoAdvancing.current = true;
       el.focus();
@@ -727,6 +718,46 @@ function CrosswordGrid({
     }
   }
 
+  function focusPrevFrom(r: number, c: number) {
+    const upOk = isWhite(r - 1, c);
+    const leftOk = isWhite(r, c - 1);
+    const pref = lastBackDir.current;
+
+    if (pref === "left") {
+      if (leftOk) {
+        lastBackDir.current = "left";
+        return focusCell(r, c - 1);
+      }
+      if (upOk) {
+        lastBackDir.current = "up";
+        return focusCell(r - 1, c);
+      }
+      return;
+    }
+
+    if (pref === "up") {
+      if (upOk) {
+        lastBackDir.current = "up";
+        return focusCell(r - 1, c);
+      }
+      if (leftOk) {
+        lastBackDir.current = "left";
+        return focusCell(r, c - 1);
+      }
+      return;
+    }
+
+    // default: up first, then left
+    if (upOk) {
+      lastBackDir.current = "up";
+      return focusCell(r - 1, c);
+    }
+    if (leftOk) {
+      lastBackDir.current = "left";
+      return focusCell(r, c - 1);
+    }
+  }
+
   let idx = 0;
 
   return (
@@ -769,6 +800,7 @@ function CrosswordGrid({
                       onFocus={(e) => {
                         if (!autoAdvancing.current) {
                           lastAdvanceDir.current = null;
+                          lastBackDir.current = null;
                         }
                         e.currentTarget.select();
                       }}
@@ -789,6 +821,19 @@ function CrosswordGrid({
                         if (e.key === "Enter") {
                           e.preventDefault();
                           focusNextFrom(r, c);
+                          return;
+                        }
+
+                        if (e.key === "Backspace") {
+                          e.preventDefault();
+
+                          // Always clear current cell first (even if already empty)
+                          const next = { ...entries, [key]: "" };
+                          save(next);
+
+                          // If there is a previous cell, go there.
+                          // Prefer UP if no back-dir preference yet and both exist.
+                          requestAnimationFrame(() => focusPrevFrom(r, c));
                         }
                       }}
                     />
