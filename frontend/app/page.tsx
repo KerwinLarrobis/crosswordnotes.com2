@@ -369,6 +369,40 @@ export default function Page() {
           }
         }
 
+        /* ---- AD ROW (does not affect clue layout) ---- */
+        .adRow {
+          display: grid;
+          grid-template-columns: 480px 1fr 390px;
+          gap: 18px;
+          align-items: start;
+          margin-top: 18px;
+          margin-bottom: 6px;
+        }
+        @media (max-width: 1100px) {
+          .adRow {
+            grid-template-columns: 1fr;
+          }
+        }
+        .adSlot {
+          grid-column: 2 / span 2; /* under crossword + clues */
+        }
+        @media (max-width: 1100px) {
+          .adSlot {
+            grid-column: auto;
+          }
+        }
+        .adBox {
+          width: 100%;
+          max-width: 100%;
+          min-height: 90px;
+          border: 1px dashed #999;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 14px;
+          opacity: 0.6;
+        }
+
         .footerLinks a {
           text-decoration: underline;
         }
@@ -497,22 +531,6 @@ export default function Page() {
           </div>
         </div>
 
-        <div style={{
-          width: "100%",
-          maxWidth: 728,
-          height: 90,
-          border: "1px dashed #999",
-          margin: "30px auto",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          fontSize: 14,
-          opacity: 0.6
-        }}>
-          Advertisement
-        </div>
-
-
         {/* CLUES COLUMN */}
         <div className="colClues" ref={cluesRef}>
           {puzzle && !loading && (
@@ -550,6 +568,14 @@ export default function Page() {
               </div>
             </>
           )}
+        </div>
+      </div>
+
+      {/* ✅ AD UNDER BOTH crossword + clues (does NOT affect clues layout) */}
+      <div className="adRow">
+        <div /> {/* empty notes column spacer */}
+        <div className="adSlot">
+          <div className="adBox">Advertisement</div>
         </div>
       </div>
 
@@ -591,6 +617,13 @@ export default function Page() {
       <div className="small" style={{ paddingBottom: 24 }}>
         <div style={{ fontWeight: 900 }}>Notes to Crossword Generator</div>
         <div>Turning study notes into interactive puzzles.</div>
+
+        {/* ✅ Add links so users can actually find the policy pages */}
+        <div style={{ height: 10 }} />
+        <div className="footerLinks">
+          <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a>
+        </div>
+
         <div style={{ height: 10 }} />
         <div>© 2026 Kerwin Larrobis. All rights reserved.</div>
         <div style={{ height: 6 }} />
@@ -843,12 +876,9 @@ function CrosswordGrid({
                         if (e.key === "Backspace") {
                           e.preventDefault();
 
-                          // Always clear current cell first (even if already empty)
                           const next = { ...entries, [key]: "" };
                           save(next);
 
-                          // If there is a previous cell, go there.
-                          // Prefer UP if no back-dir preference yet and both exist.
                           requestAnimationFrame(() => focusPrevFrom(r, c));
                         }
                       }}
