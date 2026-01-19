@@ -434,6 +434,28 @@ export default function Page() {
           </div>
 
           <div style={{ height: 10 }} />
+
+          {/* RESTORED TIPS */}
+          <div className="small">
+            <b>Tips for better crosswords:</b>
+            <ul>
+              <li>
+                <b>Paste more text</b> (a few paragraphs is ideal).
+              </li>
+              <li>
+                <b>Use definition-style notes</b>: “Inertia: resistance to changes in motion.”
+              </li>
+              <li>
+                <b>Include context</b> (examples, comparisons, and explanations).
+              </li>
+              <li>
+                <b>Realistic answer count</b>: 15–30 tends to be fastest + densest.
+              </li>
+              <li>
+                For <b>40+</b>, it may take longer because the grid algorithm searches many layouts.
+              </li>
+            </ul>
+          </div>
         </div>
 
         {/* PUZZLE COLUMN */}
@@ -456,7 +478,6 @@ export default function Page() {
               </>
             )}
 
-            {/* While loading, keep the stage reserved so it doesn’t jump */}
             {!puzzle && loading && (
               <div style={{ height: 520, maxWidth: "100%" }} />
             )}
@@ -519,6 +540,36 @@ export default function Page() {
       </div>
 
       <div className="hr" />
+
+      {/* RESTORED + UPDATED HOW TO PLAY */}
+      <h2 style={{ margin: "10px 0 6px 0", fontWeight: 900 }}>How to Play</h2>
+      <div className="small">
+        <b>Goal:</b> Fill the grid using the Across and Down clues.
+        <br />
+        <br />
+        <b>Typing:</b> Click a white square and type a letter (A–Z). Your cursor auto-advances.
+        <ul>
+          <li>
+            If you were typing <b>to the right</b>, it keeps moving right.
+          </li>
+          <li>
+            If you were typing <b>down</b>, it keeps moving down.
+          </li>
+          <li>
+            If you click a new square, it resets and will prefer <b>down</b> first.
+          </li>
+          <li>
+            Auto-advance only moves <b>right</b> or <b>down</b> (never up/left).
+          </li>
+          <li>
+            Typing in a filled cell <b>replaces</b> that letter.
+          </li>
+        </ul>
+        <b>Reveal answers:</b> When ON, the solution letters show and your typed letters are hidden (not deleted).
+        <br />
+        <br />
+        <b>Performance note:</b> For 40+ answers, generation can be slower because the grid builder searches many possible layouts.
+      </div>
     </div>
   );
 }
@@ -556,13 +607,7 @@ function CrosswordGrid({
 
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
-  // Direction memory:
-  // - If we last advanced RIGHT, keep going RIGHT.
-  // - If we last advanced DOWN, keep going DOWN.
-  // - Otherwise default prefer DOWN.
   const lastAdvanceDir = useRef<"right" | "down" | null>(null);
-
-  // Detect whether focus came from auto-advance vs manual click.
   const autoAdvancing = useRef(false);
 
   useEffect(() => {
@@ -594,7 +639,6 @@ function CrosswordGrid({
       autoAdvancing.current = true;
       el.focus();
       el.select();
-      // after focus settles, allow manual focus detection again
       requestAnimationFrame(() => {
         autoAdvancing.current = false;
       });
@@ -605,10 +649,6 @@ function CrosswordGrid({
     const downOk = isWhite(r + 1, c);
     const rightOk = isWhite(r, c + 1);
 
-    // NEW BEHAVIOR:
-    // If last move was RIGHT, try RIGHT first.
-    // If last move was DOWN, try DOWN first.
-    // If none, default DOWN first (your earlier preference).
     const pref = lastAdvanceDir.current;
 
     if (pref === "right") {
@@ -635,7 +675,7 @@ function CrosswordGrid({
       return;
     }
 
-    // default (no preference set yet): DOWN then RIGHT
+    // default: down first, then right
     if (downOk) {
       lastAdvanceDir.current = "down";
       return focusCell(r + 1, c);
@@ -686,7 +726,6 @@ function CrosswordGrid({
                       value={typed}
                       style={{ fontSize }}
                       onFocus={(e) => {
-                        // If user clicked manually (not auto-advance), reset direction preference
                         if (!autoAdvancing.current) {
                           lastAdvanceDir.current = null;
                         }
