@@ -2,9 +2,13 @@ import json
 import os
 import re
 from typing import Dict, List, Tuple
+from collections import Counter
 from openai import OpenAI
 
 
+# -----------------------------
+# Text utilities
+# -----------------------------
 def _normalize_ws(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "").strip())
 
@@ -19,9 +23,22 @@ def _contains(sent: str, token: str) -> bool:
     return t in s
 
 
+def _split_sentences(text: str) -> List[str]:
+    text = (text or "").strip()
+    if not text:
+        return []
+    # decent lightweight split
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    return [p.strip() for p in parts if p.strip()]
+
+
+# -----------------------------
+# Evidence selection (NEVER return empty)
+# -----------------------------
 def _pick_evidence(sentences: List[str], term: str, answer: str) -> str:
     """
     Pick evidence that mentions the term/answer and is definition/statement heavy.
+    Guaranteed to return some evidence if sentences exist.
     """
     if not sentences:
         return ""
@@ -39,48 +56,61 @@ def _pick_evidence(sentences: List[str], term: str, answer: str) -> str:
         if term and _contains(ss, term):
             score += 6.0
         if answer and _contains(ss, answer):
-            score += 3.0
+            score += 3.5
 
-        # Prefer definitional / instructional language
-        if re.search(r"\b(is|means|defined|property|represents|equal|opposite|sum|net force)\b", ss, re.IGNORECASE):
-            score += 1.3
+        # definitional / instructional language boost
+        if re.search(r"\b(is|means|defined|called|property|represents|equal|opposite|sum|net force)\b", ss, re.IGNORECASE):
+            score += 1.4
         if re.search(r"\b(need|must|accelerate|push|pull|resistance|add up)\b", ss, re.IGNORECASE):
             score += 0.8
 
-        # small boost for short header-like lines
+        # short header-ish lines
         if ":" in ss and len(ss) <= 160:
-            score += 0.7
+            score += 0.8
 
+        # length preference
         L = len(ss)
-        if 40 <= L <= 240:
+        if 40 <= L <= 230:
             score += 0.6
-        elif L > 340:
-            score -= 0.8
+        elif L > 360:
+            score -= 0.7
 
         if score > 0:
             scored.append((score, i))
 
-    if not scored:
-        best_i = max(range(len(sentences)), key=lambda k: min(len(_normalize_ws(sentences[k])), 340))
-        return _normalize_ws(sentences[best_i])[:520]
+    # If we found good matches, use best + optional neighbor
+    if scored:
+        scored.sort(reverse=True)
+        _, best_i = scored[0]
+        s1 = _normalize_ws(sentences[best_i])
 
-    scored.sort(reverse=True)
-    _, best_i = scored[0]
-    s1 = _normalize_ws(sentences[best_i])
+        s2 = ""
+        for j in (best_i + 1, best_i - 1):
+            if 0 <= j < len(sentences):
+                cand = _normalize_ws(sentences[j])
+                if 20 <= len(cand) <= 260 and cand.lower() not in s1.lower():
+                    s2 = cand
+                    break
 
-    # optionally add a neighbor sentence
-    s2 = ""
-    for j in (best_i + 1, best_i - 1):
-        if 0 <= j < len(sentences):
-            cand = _normalize_ws(sentences[j])
-            if 20 <= len(cand) <= 260 and cand.lower() not in s1.lower():
-                s2 = cand
-                break
+        joined = (s1 + (" " + s2 if s2 else "")).strip()
+        return joined[:520]
 
-    joined = (s1 + (" " + s2 if s2 else "")).strip()
-    return joined[:520]
+    # Fallback 1: any sentence containing answer as substring
+    if answer:
+        al = answer.lower()
+        for s in sentences:
+            ss = _normalize_ws(s)
+            if al in ss.lower() and len(ss) >= 10:
+                return ss[:520]
+
+    # Fallback 2: longest reasonable sentence
+    best_i = max(range(len(sentences)), key=lambda k: min(len(_normalize_ws(sentences[k])), 520))
+    return _normalize_ws(sentences[best_i])[:520]
 
 
+# -----------------------------
+# Clue cleanup / validation
+# -----------------------------
 def _clue_key(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (s or "").lower()).strip()
 
@@ -89,79 +119,94 @@ def _strip_answer_leak(clue: str, answer: str) -> str:
     clue = _normalize_ws(clue).strip(" .")
     if not clue:
         return ""
-    if len(clue) > 140:
-        clue = clue[:137].rstrip() + "…"
+    if len(clue) > 160:
+        clue = clue[:157].rstrip() + "…"
     if answer and re.search(r"\b" + re.escape(answer.lower()) + r"\b", clue.lower()):
         return ""
     return clue
 
 
-def _clue_supported_by_evidence(clue: str, evidence: str) -> bool:
+_STOP = {
+    "the","and","or","to","of","in","a","an","is","it","that","this","with","for","on","as","at",
+    "be","are","was","were","been","being","you","your","we","our","they","their","him","her","his","its",
+    "then","from","into","out","up","down","over","what","when","where","why","how","which"
+}
+
+
+def _evidence_keywords(evidence: str, max_n: int = 10) -> List[str]:
     """
-    Simple grounding check:
-    at least one meaningful word from clue must appear in evidence.
-    This reduces hallucinations / wrong factual clues.
+    Extract a few medium/strong keywords from evidence.
+    Used to enforce grounding in rescue mode.
+    """
+    ev = (evidence or "").lower()
+    words = re.findall(r"[a-z]{4,}", ev)
+    words = [w for w in words if w not in _STOP]
+    if not words:
+        return []
+    counts = Counter(words)
+    # prefer longer terms a bit
+    ranked = sorted(counts.items(), key=lambda kv: (kv[1], len(kv[0])), reverse=True)
+    return [w for w, _ in ranked[:max_n]]
+
+
+def _clue_grounded_minimally(clue: str, evidence: str) -> bool:
+    """
+    Minimal grounding check: clue should share at least one non-trivial keyword with evidence.
+    This is intentionally LIGHT to avoid false rejections from paraphrases.
     """
     if not clue or not evidence:
         return False
     ev = evidence.lower()
-
-    words = re.findall(r"[a-z]{4,}", clue.lower())
-    if not words:
-        return False
-
-    ignore = {
-        "this", "that", "with", "from", "when", "what", "where", "which", "their", "there",
-        "into", "over", "under", "between", "about", "after", "before", "while", "during",
-        "cause", "causes", "makes", "make", "thing", "things"
-    }
-    words = [w for w in words if w not in ignore]
-    if not words:
-        return False
-
-    return any(w in ev for w in words[:10])
+    kw = _evidence_keywords(evidence, max_n=10)
+    if not kw:
+        return True  # can't check, don't block
+    cl = clue.lower()
+    return any(k in cl or k in ev and k in cl for k in kw[:6])
 
 
-def _word_count_from_term(term: str) -> int:
-    # Count alphabetic word tokens in the original term/phrase
-    toks = re.findall(r"[A-Za-z]+", term or "")
-    return len(toks)
-
-
-def _ensure_word_count_suffix(clue: str, word_count: int) -> str:
+def _local_fallback_clue(answer: str, evidence: str) -> str:
     """
-    If answer is multiword (e.g. ISAAC NEWTON -> ISAACNEWTON in grid),
-    we must indicate (2 words) etc.
+    Emergency fallback if OpenAI fails. Still grounded in evidence.
     """
-    if word_count <= 1:
-        return clue
-    # Avoid double-appending
-    if re.search(r"\b\d+\s+words?\b", clue, re.IGNORECASE):
-        return clue
-    # keep clue length safe
-    suffix = f" ({word_count} words)"
-    if len(clue) + len(suffix) <= 140:
-        return clue + suffix
-    return clue
+    ev = _normalize_ws(evidence)
+    if not ev:
+        return "Term from your notes"
+    # Use 6–12 words from evidence, remove quotes
+    words = re.findall(r"[A-Za-z0-9]+", ev.replace('"', ""))
+    snippet = " ".join(words[:10]).strip()
+    if not snippet:
+        return "Term from your notes"
+    clue = f"From your notes: {snippet}"
+    clue = _strip_answer_leak(clue, answer)
+    return clue or "Term from your notes"
 
 
-_SYSTEM = """You write crossword clues grounded STRICTLY in the provided evidence.
+# -----------------------------
+# Prompts
+# -----------------------------
+_SYSTEM_MAIN = """You write crossword clues grounded STRICTLY in the provided evidence.
 
 Non-negotiable rules:
 - Use ONLY the evidence text for each answer. Do not use outside knowledge.
 - Do not introduce facts not explicitly supported by the evidence.
-- If the evidence does not support a clue for an item, output an empty clue string for that item.
 - Do NOT include the answer word (or obvious variants) in the clue.
 - Keep it short, natural, and specific to this text (usually 6–14 words).
 - Prefer role/context clues over dictionary definitions.
 
-If an item includes "word_count" > 1, write a clue that still works without showing the answer.
-(We will append "(N words)" ourselves after.)
+Return ONLY valid JSON.
+"""
 
-Examples of desired style:
-- "reason it's hard to move heavy objects"
-- "Greek letter meaning add forces together"
-- "push or pull that causes acceleration"
+_SYSTEM_RESCUE = """You write crossword clues grounded STRICTLY in the provided evidence.
+
+This is a rescue pass: many clues were missing.
+Non-negotiable rules:
+- Use ONLY the evidence text for each answer. Do not use outside knowledge.
+- Do not introduce facts not explicitly supported by the evidence.
+- Do NOT include the answer word (or obvious variants) in the clue.
+- Clue MUST be supported by evidence.
+- Clue MUST include at least ONE keyword or phrase from the evidence (paraphrase is okay, but include one anchor word).
+- If the evidence is weak, write a safe clue starting with: "From your notes: ..."
+- Keep it short: 6–16 words.
 
 Return ONLY valid JSON.
 """
@@ -170,9 +215,23 @@ _USER_RULES = [
     "Return JSON: {\"clues\": [{\"answer\": \"...\", \"clue\": \"...\"}, ...]}",
     "One clue per item.",
     "Use only the evidence string for each item.",
-    "If you cannot write a supported clue, set clue to \"\".",
+    "If you cannot write a supported clue, still write a safe clue starting with \"From your notes: ...\"",
     "No explanation, no markdown."
 ]
+
+
+def _openai_call(model: str, api_key: str, system_msg: str, payload: dict) -> str:
+    client = OpenAI(api_key=api_key)
+    resp = client.chat.completions.create(
+        model=model,
+        temperature=0.15,
+        messages=[
+            {"role": "system", "content": system_msg},
+            {"role": "user", "content": json.dumps(payload)},
+        ],
+        response_format={"type": "json_object"},
+    )
+    return resp.choices[0].message.content or ""
 
 
 def build_ai_clue_map(
@@ -187,84 +246,106 @@ def build_ai_clue_map(
 
     model = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip() or "gpt-4o-mini"
 
+    # Ensure we always have sentence list
+    if not sentences:
+        sentences = []
+
+    # Build evidence for EVERY answer (never skip)
     items = []
     evidence_map: Dict[str, str] = {}
-    wc_map: Dict[str, int] = {}
-
     for ans in answers:
-        term = (term_map.get(ans) or ans).strip()
-        ev = _pick_evidence(sentences, term=term, answer=ans)
-        if not ev:
+        a = (ans or "").strip().upper()
+        if not a:
             continue
-        wc = _word_count_from_term(term)
-        items.append({"answer": ans, "evidence": ev, "word_count": wc})
-        evidence_map[ans.upper()] = ev
-        wc_map[ans.upper()] = wc
+        term = (term_map.get(a) or term_map.get(ans) or a).strip()
+        ev = _pick_evidence(sentences, term=term, answer=a)
+        # if we STILL don't have evidence, create a tiny placeholder
+        if not ev:
+            ev = term if term else a
+        items.append({"answer": a, "evidence": ev})
+        evidence_map[a] = ev
 
     if not items:
-        print("[ai_clues] No evidence items built", flush=True)
+        print("[ai_clues] No items built", flush=True)
         return {}
+
+    allowed = {a.upper() for a in answers}
+
+    def parse_and_filter(raw: str, rescue_mode: bool) -> Dict[str, str]:
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+        except Exception as e:
+            print(f"[ai_clues] JSON parse failed: {type(e).__name__}: {e}. Raw starts: {raw[:200]!r}", flush=True)
+            return {}
+
+        out: Dict[str, str] = {}
+        used = set()
+
+        for row in (data.get("clues") or []):
+            ans = str(row.get("answer") or "").strip().upper()
+            clue = str(row.get("clue") or "").strip()
+
+            if not ans or ans not in allowed:
+                continue
+
+            clue = _strip_answer_leak(clue, ans)
+            if not clue:
+                continue
+
+            # Slightly relaxed: allow shorter than before, but not tiny
+            if len(clue) < 5:
+                continue
+
+            ev = evidence_map.get(ans, "")
+
+            # MAIN PASS: light grounding check
+            # RESCUE PASS: require at least minimal grounding
+            if rescue_mode and not _clue_grounded_minimally(clue, ev):
+                continue
+
+            k = _clue_key(clue)
+            if not k or k in used:
+                continue
+            used.add(k)
+            out[ans] = clue
+
+        return out
 
     payload = {"rules": _USER_RULES, "items": items}
 
+    # ---- Call 1 (normal) ----
     try:
-        client = OpenAI(api_key=api_key)
-        resp = client.chat.completions.create(
-            model=model,
-            temperature=0.12,
-            messages=[
-                {"role": "system", "content": _SYSTEM},
-                {"role": "user", "content": json.dumps(payload)},
-            ],
-            response_format={"type": "json_object"},
-        )
-        raw = resp.choices[0].message.content or ""
+        raw1 = _openai_call(model=model, api_key=api_key, system_msg=_SYSTEM_MAIN, payload=payload)
     except Exception as e:
-        print(f"[ai_clues] OpenAI call failed: {type(e).__name__}: {e}", flush=True)
+        print(f"[ai_clues] OpenAI call failed (main): {type(e).__name__}: {e}", flush=True)
         return {}
 
-    if not raw:
-        print("[ai_clues] OpenAI returned empty content", flush=True)
-        return {}
+    out1 = parse_and_filter(raw1, rescue_mode=False)
 
-    try:
-        data = json.loads(raw)
-    except Exception as e:
-        print(f"[ai_clues] JSON parse failed: {type(e).__name__}: {e}. Raw starts: {raw[:200]!r}", flush=True)
-        return {}
+    # Coverage check
+    total = len(items)
+    got = len(out1)
+    coverage = got / max(1, total)
 
-    out: Dict[str, str] = {}
-    used = set()
-    allowed = {a.upper() for a in answers}
+    # ---- Rescue pass if coverage is low ----
+    # This prevents the "43 placed, 4 clues" problem.
+    if coverage < 0.80:
+        missing = [it for it in items if it["answer"] not in out1]
+        rescue_payload = {"rules": _USER_RULES, "items": missing}
 
-    for row in (data.get("clues") or []):
-        ans = str(row.get("answer") or "").strip().upper()
-        clue = str(row.get("clue") or "").strip()
+        try:
+            raw2 = _openai_call(model=model, api_key=api_key, system_msg=_SYSTEM_RESCUE, payload=rescue_payload)
+            out2 = parse_and_filter(raw2, rescue_mode=True)
+        except Exception as e:
+            print(f"[ai_clues] OpenAI call failed (rescue): {type(e).__name__}: {e}", flush=True)
+            out2 = {}
 
-        if not ans or ans not in allowed:
-            continue
+        # Merge
+        for k, v in out2.items():
+            if k not in out1:
+                out1[k] = v
 
-        # allow empty clue when model can't support it
-        if not clue:
-            continue
-
-        clue = _strip_answer_leak(clue, ans)
-        if not clue or len(clue) < 6:
-            continue
-
-        ev = evidence_map.get(ans, "")
-        if not _clue_supported_by_evidence(clue, ev):
-            # reject unsupported / hallucinated phrasing
-            continue
-
-        # append word count suffix if needed (multiword answers)
-        clue = _ensure_word_count_suffix(clue, wc_map.get(ans, 1))
-
-        k = _clue_key(clue)
-        if not k or k in used:
-            continue
-        used.add(k)
-        out[ans] = clue
-
-    print(f"[ai_clues] Generated {len(out)}/{len(items)} clues using model={model}", flush=True)
-    return out
+    print(f"[ai_clues] Generated {len(out1)}/{len(items)} clues using model={model}", flush=True)
+    return out1
