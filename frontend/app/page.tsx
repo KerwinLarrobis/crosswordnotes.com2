@@ -5,6 +5,13 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE?.replace(/\/+$/, "") || "http://127.0.0.1:8000";
 
+/**
+ * LOADER PREVIEWS:
+ * Change this to "spinner" / "dots" / "hourglass"
+ * and redeploy to preview different animations.
+ */
+const LOADER_STYLE: "spinner" | "dots" | "hourglass" = "spinner";
+
 type PuzzlePayload = {
   grid: (string | null)[][];
   nums: number[][];
@@ -27,79 +34,31 @@ function keyFromGrid(grid: (string | null)[][]) {
   return String(h >>> 0);
 }
 
-/**
- * Tiny pixel hourglass animation (no images, super light).
- * Looks “classic” without needing assets.
- */
-function PixelHourglass() {
-  const frames = useMemo(
-    () => [
-      [
-        "████████",
-        "███  ███",
-        " ██  ██ ",
-        "  ████  ",
-        "  ████  ",
-        " ██  ██ ",
-        "███  ███",
-        "████████",
-      ],
-      [
-        "████████",
-        "███  ███",
-        " ██  ██ ",
-        "  ████  ",
-        "   ██   ",
-        "   ██   ",
-        "███  ███",
-        "████████",
-      ],
-      [
-        "████████",
-        "███  ███",
-        "   ██   ",
-        "   ██   ",
-        "  ████  ",
-        " ██  ██ ",
-        "███  ███",
-        "████████",
-      ],
-      [
-        "████████",
-        "███  ███",
-        "   ██   ",
-        "  ████  ",
-        "  ████  ",
-        " ██  ██ ",
-        "███  ███",
-        "████████",
-      ],
-    ],
-    []
-  );
+/* -----------------------------
+   Loader variants (simple, clean)
+------------------------------ */
+function LoaderSpinner() {
+  return <div className="ldrSpinner" aria-hidden="true" />;
+}
 
-  const [i, setI] = useState(0);
-
-  useEffect(() => {
-    const t = setInterval(() => setI((x) => (x + 1) % frames.length), 220);
-    return () => clearInterval(t);
-  }, [frames.length]);
-
+function LoaderDots() {
   return (
-    <pre
-      style={{
-        margin: 0,
-        padding: 10,
-        lineHeight: "10px",
-        fontSize: 10,
-        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-        userSelect: "none",
-      }}
-      aria-hidden="true"
-    >
-      {frames[i].join("\n")}
-    </pre>
+    <div className="ldrDots" aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </div>
   );
+}
+
+function LoaderHourglass() {
+  return <div className="ldrHourglass" aria-hidden="true" />;
+}
+
+function Loader() {
+  if (LOADER_STYLE === "dots") return <LoaderDots />;
+  if (LOADER_STYLE === "hourglass") return <LoaderHourglass />;
+  return <LoaderSpinner />;
 }
 
 export default function Page() {
@@ -150,7 +109,6 @@ export default function Page() {
       const cluesW = cluesEl.getBoundingClientRect().width;
       const gap = readGapPx();
       const available = rowW - notesW - cluesW - 2 * gap;
-      // safety buffer so it never kisses the clue border
       setPuzzleAvailW(Math.max(0, Math.floor(available - 6)));
     };
 
@@ -179,13 +137,8 @@ export default function Page() {
     try {
       const res = await fetch(`${API_BASE}/generate`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          text,
-          n_terms: nTerms,
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, n_terms: nTerms }),
       });
 
       if (!res.ok) {
@@ -206,11 +159,9 @@ export default function Page() {
 
   return (
     <div className="page">
-      {/* --- IMPORTANT: these overrides prevent overlap & keep your board look --- */}
       <style jsx global>{`
         .row {
           display: grid !important;
-          /* keep your shrunken widths */
           grid-template-columns: 480px 1fr 390px;
           gap: 18px;
           align-items: start;
@@ -221,27 +172,24 @@ export default function Page() {
           }
         }
 
-        /* Keep columns from overflowing into each other */
         .colNotes,
         .colPuzzle,
         .colClues {
           min-width: 0;
         }
 
-        /* IMPORTANT: do NOT clip the gridWrap, or the outer 1px border can disappear */
         .gridWrap {
-          width: fit-content; /* shrink-to-fit the actual grid */
+          width: fit-content;
           max-width: 100%;
-          overflow: visible; /* <-- key fix */
+          overflow: visible;
         }
 
-        /* Board look: thin lines */
         .grid {
           display: grid;
           background: #000;
-          padding: 1px; /* <-- tiny padding ensures full outer edge */
-          border: 1px solid #000; /* <-- guaranteed outer border (never missing) */
-          box-sizing: content-box; /* keep sizing predictable */
+          padding: 1px;
+          border: 1px solid #000;
+          box-sizing: content-box;
           margin: 0;
         }
         .cell {
@@ -286,31 +234,145 @@ export default function Page() {
           color: #000;
         }
 
-        /* Loading card */
-        .loadingCard {
-          border: 1px solid #ddd;
-          border-radius: 14px;
-          padding: 14px;
-          background: #fff;
-          display: flex;
-          gap: 12px;
-          align-items: center;
-          justify-content: center;
-          margin-top: 14px;
+        /* ---- Loader overlay (NO box) ---- */
+        .puzzleStage {
+          position: relative;
+          min-height: 240px;
         }
-        .loadingText {
+        .loadingOverlay {
+          position: absolute;
+          inset: 0;
           display: grid;
-          gap: 4px;
-          text-align: left;
+          place-items: center;
+          pointer-events: none;
         }
-        .loadingTitle {
-          font-size: 18px;
-          font-weight: 900;
+        .loadingStack {
+          display: grid;
+          justify-items: center;
+          gap: 10px;
         }
-        .loadingSub {
+        .loadingMsg {
           font-size: 13px;
           opacity: 0.75;
-          max-width: 340px;
+          text-align: center;
+          max-width: 360px;
+        }
+
+        /* ---- Loader styles ---- */
+
+        /* 1) Classic spinner */
+        .ldrSpinner {
+          width: 26px;
+          height: 26px;
+          border-radius: 999px;
+          border: 3px solid rgba(0, 0, 0, 0.15);
+          border-top-color: rgba(0, 0, 0, 0.85);
+          animation: spin 0.8s linear infinite;
+        }
+
+        /* 2) Three dots */
+        .ldrDots {
+          display: flex;
+          gap: 6px;
+          align-items: center;
+          justify-content: center;
+        }
+        .ldrDots span {
+          width: 7px;
+          height: 7px;
+          border-radius: 999px;
+          background: rgba(0, 0, 0, 0.8);
+          animation: dot 0.9s ease-in-out infinite;
+        }
+        .ldrDots span:nth-child(2) {
+          animation-delay: 0.15s;
+        }
+        .ldrDots span:nth-child(3) {
+          animation-delay: 0.3s;
+        }
+
+        /* 3) “Classic” hourglass (CSS, not pixel-art) */
+        .ldrHourglass {
+          width: 22px;
+          height: 22px;
+          border: 2px solid rgba(0, 0, 0, 0.85);
+          border-radius: 4px;
+          position: relative;
+          overflow: hidden;
+          transform: rotate(0deg);
+          animation: hgRotate 1.1s ease-in-out infinite;
+        }
+        .ldrHourglass:before,
+        .ldrHourglass:after {
+          content: "";
+          position: absolute;
+          left: 0;
+          right: 0;
+          margin: auto;
+          width: 0;
+          height: 0;
+          border-left: 9px solid transparent;
+          border-right: 9px solid transparent;
+        }
+        .ldrHourglass:before {
+          top: -1px;
+          border-top: 0;
+          border-bottom: 9px solid rgba(0, 0, 0, 0.85);
+          animation: hgTop 1.1s ease-in-out infinite;
+        }
+        .ldrHourglass:after {
+          bottom: -1px;
+          border-bottom: 0;
+          border-top: 9px solid rgba(0, 0, 0, 0.15);
+          animation: hgBottom 1.1s ease-in-out infinite;
+        }
+
+        @keyframes spin {
+          to {
+            transform: rotate(360deg);
+          }
+        }
+        @keyframes dot {
+          0%,
+          100% {
+            transform: translateY(0);
+            opacity: 0.35;
+          }
+          50% {
+            transform: translateY(-3px);
+            opacity: 1;
+          }
+        }
+        @keyframes hgRotate {
+          0%,
+          100% {
+            transform: rotate(0deg);
+          }
+          50% {
+            transform: rotate(180deg);
+          }
+        }
+        @keyframes hgTop {
+          0% {
+            border-bottom-color: rgba(0, 0, 0, 0.85);
+          }
+          50% {
+            border-bottom-color: rgba(0, 0, 0, 0.15);
+          }
+          100% {
+            border-bottom-color: rgba(0, 0, 0, 0.85);
+          }
+        }
+        @keyframes hgBottom {
+          0% {
+            border-top-color: rgba(0, 0, 0, 0.15);
+          }
+          50% {
+            border-top-color: rgba(0, 0, 0, 0.85);
+          }
+          100% {
+            border-top-color: rgba(0, 0, 0, 0.15);
+          }
         }
       `}</style>
 
@@ -372,60 +434,48 @@ export default function Page() {
           </div>
 
           <div style={{ height: 10 }} />
-
-          <div className="small">
-            <b>Tips for better crosswords:</b>
-            <ul>
-              <li>
-                <b>Paste more text</b> (a few paragraphs is ideal).
-              </li>
-              <li>
-                <b>Use definition-style notes</b>: “Cache: a small, fast memory…”
-              </li>
-              <li>
-                <b>Include context</b> (examples, explanations, comparisons).
-              </li>
-              <li>
-                <b>Choose a realistic answer count</b>: the app may cap if impossible.
-              </li>
-              <li>
-                <b>Want denser puzzles?</b> 15–30 answers with medium-length notes works best.
-              </li>
-            </ul>
-          </div>
         </div>
 
         {/* PUZZLE COLUMN */}
         <div className="colPuzzle">
-          {loading && (
-            <div className="loadingCard">
-              <PixelHourglass />
-              <div className="loadingText">
-                <div className="loadingTitle">Generating crossword…</div>
-                <div className="loadingSub">
-                  {isLarge
-                    ? "Large puzzles may take some time — the grid generator is working hard."
-                    : "This usually takes a few seconds."}
+          {!puzzle && !loading && (
+            <div className="small">Generate a crossword to see it here.</div>
+          )}
+
+          <div className="puzzleStage">
+            {puzzle && !loading && (
+              <>
+                <div className="statusLine">Placed {puzzle.placed_count} answers.</div>
+                <CrosswordGrid
+                  puzzle={puzzle}
+                  reveal={reveal}
+                  instance={instance}
+                  gridRef={gridRef}
+                  availableW={puzzleAvailW}
+                />
+              </>
+            )}
+
+            {/* While loading, keep the stage reserved so it doesn’t jump */}
+            {!puzzle && loading && (
+              <div style={{ height: 520, maxWidth: "100%" }} />
+            )}
+
+            {loading && (
+              <div className="loadingOverlay">
+                <div className="loadingStack">
+                  <Loader />
+                  <div className="loadingMsg">
+                    Generating crossword…
+                    <br />
+                    {isLarge
+                      ? "Large puzzles may take some time."
+                      : "This usually takes a few seconds."}
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-
-          {!loading && !puzzle && <div className="small">Generate a crossword to see it here.</div>}
-
-          {!loading && puzzle && (
-            <>
-              <div className="statusLine">Placed {puzzle.placed_count} answers.</div>
-
-              <CrosswordGrid
-                puzzle={puzzle}
-                reveal={reveal}
-                instance={instance}
-                gridRef={gridRef}
-                availableW={puzzleAvailW}
-              />
-            </>
-          )}
+            )}
+          </div>
         </div>
 
         {/* CLUES COLUMN */}
@@ -469,35 +519,6 @@ export default function Page() {
       </div>
 
       <div className="hr" />
-      <h2 style={{ margin: "10px 0 6px 0", fontWeight: 900 }}>How to Play</h2>
-      <div className="small">
-        <b>Goal:</b> Fill the grid using the Across and Down clues.
-        <br />
-        <br />
-        <b>Typing:</b> Click a white square and type a letter (A–Z). Your cursor auto-advances down (preferred) or right.
-        <br />
-        <b>Reveal answers:</b> When ON, the solution letters show and your typed letters are hidden (not deleted).
-        <br />
-        <br />
-        <b>Answer rules:</b>
-        <ul>
-          <li>
-            <b>Letters only:</b> Answers are stored as A–Z. Punctuation and symbols are removed.
-          </li>
-          <li>
-            <b>Multi-word answers:</b> Enter them as one continuous string (e.g., <b>BABY KEEM</b> → <b>BABYKEEM</b>).
-          </li>
-          <li>
-            <b>Capitalization:</b> Answers are shown/entered in uppercase.
-          </li>
-          <li>
-            <b>Clues:</b> Clues are generated from your notes. More explanatory text usually produces more accurate clues.
-          </li>
-          <li>
-            <b>Best-effort generation:</b> If your request is too large for the text, it builds the densest valid puzzle it can.
-          </li>
-        </ul>
-      </div>
     </div>
   );
 }
@@ -519,31 +540,30 @@ function CrosswordGrid({
   const R = grid.length;
   const C = grid[0]?.length ?? 0;
 
-  // Compute cell size from REAL leftover width between notes and clues
   const cellPx = useMemo(() => {
-    const maxCell = 28; // slightly smaller than before
+    const maxCell = 28;
     const minCell = 16;
-
     if (!C) return maxCell;
     if (!availableW) return maxCell;
-
-    // IMPORTANT: subtract for the grid's new outer border + padding:
-    // - grid has 1px padding on each side => 2px
-    // - grid has 1px border on each side => 2px
     const outerOverhead = 4;
-
     const usable = Math.max(0, Math.floor(availableW - outerOverhead));
     const raw = Math.floor(usable / C);
-
     return clampInt(raw, minCell, maxCell);
   }, [availableW, C]);
 
-  // We store entries by stable cell index in render order (only white cells count)
   const storageKey = useMemo(() => `cw_entries_${keyFromGrid(grid)}_${instance}`, [grid, instance]);
   const [entries, setEntries] = useState<Record<string, string>>({});
 
-  // Input refs keyed by cell position "r,c" so we can auto-advance focus
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  // Direction memory:
+  // - If we last advanced RIGHT, keep going RIGHT.
+  // - If we last advanced DOWN, keep going DOWN.
+  // - Otherwise default prefer DOWN.
+  const lastAdvanceDir = useRef<"right" | "down" | null>(null);
+
+  // Detect whether focus came from auto-advance vs manual click.
+  const autoAdvancing = useRef(false);
 
   useEffect(() => {
     try {
@@ -571,34 +591,65 @@ function CrosswordGrid({
     const k = `${r},${c}`;
     const el = inputRefs.current[k];
     if (el) {
+      autoAdvancing.current = true;
       el.focus();
       el.select();
+      // after focus settles, allow manual focus detection again
+      requestAnimationFrame(() => {
+        autoAdvancing.current = false;
+      });
     }
   }
 
-  /**
-   * Move to next cell:
-   * - prefer DOWN if both down and right exist
-   * - only move right or down (no up/left)
-   */
   function focusNextFrom(r: number, c: number) {
     const downOk = isWhite(r + 1, c);
     const rightOk = isWhite(r, c + 1);
 
-    if (downOk) return focusCell(r + 1, c);
-    if (rightOk) return focusCell(r, c + 1);
+    // NEW BEHAVIOR:
+    // If last move was RIGHT, try RIGHT first.
+    // If last move was DOWN, try DOWN first.
+    // If none, default DOWN first (your earlier preference).
+    const pref = lastAdvanceDir.current;
+
+    if (pref === "right") {
+      if (rightOk) {
+        lastAdvanceDir.current = "right";
+        return focusCell(r, c + 1);
+      }
+      if (downOk) {
+        lastAdvanceDir.current = "down";
+        return focusCell(r + 1, c);
+      }
+      return;
+    }
+
+    if (pref === "down") {
+      if (downOk) {
+        lastAdvanceDir.current = "down";
+        return focusCell(r + 1, c);
+      }
+      if (rightOk) {
+        lastAdvanceDir.current = "right";
+        return focusCell(r, c + 1);
+      }
+      return;
+    }
+
+    // default (no preference set yet): DOWN then RIGHT
+    if (downOk) {
+      lastAdvanceDir.current = "down";
+      return focusCell(r + 1, c);
+    }
+    if (rightOk) {
+      lastAdvanceDir.current = "right";
+      return focusCell(r, c + 1);
+    }
   }
 
   let idx = 0;
 
   return (
-    <div
-      style={{
-        width: "100%",
-        display: "flex",
-        justifyContent: "flex-start",
-      }}
-    >
+    <div style={{ width: "100%", display: "flex", justifyContent: "flex-start" }}>
       <div ref={gridRef} className="gridWrap">
         <div
           className="grid"
@@ -635,11 +686,13 @@ function CrosswordGrid({
                       value={typed}
                       style={{ fontSize }}
                       onFocus={(e) => {
-                        // select existing letter so typing replaces it
+                        // If user clicked manually (not auto-advance), reset direction preference
+                        if (!autoAdvancing.current) {
+                          lastAdvanceDir.current = null;
+                        }
                         e.currentTarget.select();
                       }}
                       onChange={(e) => {
-                        // Replace existing letter if user types new letter
                         const val = (e.target.value || "")
                           .toUpperCase()
                           .replace(/[^A-Z]/g, "")
@@ -648,14 +701,11 @@ function CrosswordGrid({
                         const next = { ...entries, [key]: val };
                         save(next);
 
-                        // Auto-advance only after a real letter is entered
                         if (val) {
-                          // wait a tick so input value updates cleanly
                           requestAnimationFrame(() => focusNextFrom(r, c));
                         }
                       }}
                       onKeyDown={(e) => {
-                        // Optional: if user presses Enter, go next too
                         if (e.key === "Enter") {
                           e.preventDefault();
                           focusNextFrom(r, c);
