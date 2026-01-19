@@ -27,6 +27,81 @@ function keyFromGrid(grid: (string | null)[][]) {
   return String(h >>> 0);
 }
 
+/**
+ * Tiny pixel hourglass animation (no images, super light).
+ * Looks “classic” without needing assets.
+ */
+function PixelHourglass() {
+  const frames = useMemo(
+    () => [
+      [
+        "████████",
+        "███  ███",
+        " ██  ██ ",
+        "  ████  ",
+        "  ████  ",
+        " ██  ██ ",
+        "███  ███",
+        "████████",
+      ],
+      [
+        "████████",
+        "███  ███",
+        " ██  ██ ",
+        "  ████  ",
+        "   ██   ",
+        "   ██   ",
+        "███  ███",
+        "████████",
+      ],
+      [
+        "████████",
+        "███  ███",
+        "   ██   ",
+        "   ██   ",
+        "  ████  ",
+        " ██  ██ ",
+        "███  ███",
+        "████████",
+      ],
+      [
+        "████████",
+        "███  ███",
+        "   ██   ",
+        "  ████  ",
+        "  ████  ",
+        " ██  ██ ",
+        "███  ███",
+        "████████",
+      ],
+    ],
+    []
+  );
+
+  const [i, setI] = useState(0);
+
+  useEffect(() => {
+    const t = setInterval(() => setI((x) => (x + 1) % frames.length), 220);
+    return () => clearInterval(t);
+  }, [frames.length]);
+
+  return (
+    <pre
+      style={{
+        margin: 0,
+        padding: 10,
+        lineHeight: "10px",
+        fontSize: 10,
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+        userSelect: "none",
+      }}
+      aria-hidden="true"
+    >
+      {frames[i].join("\n")}
+    </pre>
+  );
+}
+
 export default function Page() {
   const [notes, setNotes] = useState("");
   const [nTerms, setNTerms] = useState(15);
@@ -43,6 +118,8 @@ export default function Page() {
   const notesRef = useRef<HTMLDivElement | null>(null);
   const cluesRef = useRef<HTMLDivElement | null>(null);
   const [puzzleAvailW, setPuzzleAvailW] = useState<number>(0);
+
+  const isLarge = nTerms >= 35;
 
   useEffect(() => {
     if (!gridRef.current) return;
@@ -63,7 +140,7 @@ export default function Page() {
 
     const readGapPx = () => {
       const cs = window.getComputedStyle(rowEl);
-      const g = parseFloat((cs.columnGap || cs.gap || "0") as string);
+      const g = parseFloat((cs.columnGap || (cs as any).gap || "0") as string);
       return Number.isFinite(g) ? g : 0;
     };
 
@@ -90,43 +167,42 @@ export default function Page() {
     };
   }, []);
 
-async function onGenerate() {
-  setLoading(true);
-  setInstance(Date.now());
+  async function onGenerate() {
+    setLoading(true);
+    setInstance(Date.now());
 
-  const text =
-    notes.trim().length > 0
-      ? notes.trim()
-      : "Crossword puzzle generated from notes.";
+    const text =
+      notes.trim().length > 0
+        ? notes.trim()
+        : "Crossword puzzle generated from notes.";
 
-  try {
-    const res = await fetch(`${API_BASE}/generate`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        text,
-        n_terms: nTerms,
-      }),
-    });
+    try {
+      const res = await fetch(`${API_BASE}/generate`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          text,
+          n_terms: nTerms,
+        }),
+      });
 
-    if (!res.ok) {
-      const msg = await res.text();
-      throw new Error(msg);
+      if (!res.ok) {
+        const msg = await res.text();
+        throw new Error(msg);
+      }
+
+      const data = await res.json();
+      setPuzzle(data);
+    } catch (err) {
+      console.error("Generate failed:", err);
+      alert("Crossword generation failed. Check backend connection.");
+      setPuzzle(null);
+    } finally {
+      setLoading(false);
     }
-
-    const data = await res.json();
-    setPuzzle(data);
-  } catch (err) {
-    console.error("Generate failed:", err);
-    alert("Crossword generation failed. Check backend connection.");
-    setPuzzle(null);
-  } finally {
-    setLoading(false);
   }
-}
-
 
   return (
     <div className="page">
@@ -209,10 +285,39 @@ async function onGenerate() {
           font-weight: 700;
           color: #000;
         }
+
+        /* Loading card */
+        .loadingCard {
+          border: 1px solid #ddd;
+          border-radius: 14px;
+          padding: 14px;
+          background: #fff;
+          display: flex;
+          gap: 12px;
+          align-items: center;
+          justify-content: center;
+          margin-top: 14px;
+        }
+        .loadingText {
+          display: grid;
+          gap: 4px;
+          text-align: left;
+        }
+        .loadingTitle {
+          font-size: 18px;
+          font-weight: 900;
+        }
+        .loadingSub {
+          font-size: 13px;
+          opacity: 0.75;
+          max-width: 340px;
+        }
       `}</style>
 
       <h1 className="title">Notes → Crossword Puzzle</h1>
-      <div className="small">Paste notes, choose the number of answers, then generate a crossword.</div>
+      <div className="small">
+        Paste notes, choose the number of answers, then generate a crossword.
+      </div>
       <div className="hr" />
 
       <div className="row" ref={rowRef}>
@@ -243,6 +348,12 @@ async function onGenerate() {
                 onChange={(e) => setNTerms(clampInt(parseInt(e.target.value, 10), 2, 69))}
               />
             </div>
+
+            {isLarge && (
+              <div className="small" style={{ marginTop: 8, opacity: 0.8 }}>
+                <b>Large puzzles may take some time.</b> (40+ answers can be slower)
+              </div>
+            )}
           </div>
 
           <div className="btnRow">
@@ -251,7 +362,11 @@ async function onGenerate() {
             </button>
 
             <label className="checkboxLine">
-              <input type="checkbox" checked={reveal} onChange={(e) => setReveal(e.target.checked)} />
+              <input
+                type="checkbox"
+                checked={reveal}
+                onChange={(e) => setReveal(e.target.checked)}
+              />
               Reveal answers
             </label>
           </div>
@@ -283,8 +398,16 @@ async function onGenerate() {
         {/* PUZZLE COLUMN */}
         <div className="colPuzzle">
           {loading && (
-            <div style={{ fontSize: 22, fontWeight: 900, textAlign: "center", marginTop: 14 }}>
-              Crossword loading…
+            <div className="loadingCard">
+              <PixelHourglass />
+              <div className="loadingText">
+                <div className="loadingTitle">Generating crossword…</div>
+                <div className="loadingSub">
+                  {isLarge
+                    ? "Large puzzles may take some time — the grid generator is working hard."
+                    : "This usually takes a few seconds."}
+                </div>
+              </div>
             </div>
           )}
 
@@ -346,15 +469,12 @@ async function onGenerate() {
       </div>
 
       <div className="hr" />
-      <h2 style={{ margin: "10px 0 6px 0", fontWeight: 900 }}>
-        How to Play
-      </h2>
+      <h2 style={{ margin: "10px 0 6px 0", fontWeight: 900 }}>How to Play</h2>
       <div className="small">
         <b>Goal:</b> Fill the grid using the Across and Down clues.
         <br />
         <br />
-        <b>Typing:</b> Click a white square and type a letter (A–Z). Your entries are saved while you toggle “Reveal
-        answers.”
+        <b>Typing:</b> Click a white square and type a letter (A–Z). Your cursor auto-advances down (preferred) or right.
         <br />
         <b>Reveal answers:</b> When ON, the solution letters show and your typed letters are hidden (not deleted).
         <br />
@@ -418,8 +538,12 @@ function CrosswordGrid({
     return clampInt(raw, minCell, maxCell);
   }, [availableW, C]);
 
+  // We store entries by stable cell index in render order (only white cells count)
   const storageKey = useMemo(() => `cw_entries_${keyFromGrid(grid)}_${instance}`, [grid, instance]);
   const [entries, setEntries] = useState<Record<string, string>>({});
+
+  // Input refs keyed by cell position "r,c" so we can auto-advance focus
+  const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   useEffect(() => {
     try {
@@ -437,6 +561,32 @@ function CrosswordGrid({
     try {
       localStorage.setItem(storageKey, JSON.stringify(next));
     } catch {}
+  }
+
+  function isWhite(r: number, c: number) {
+    return r >= 0 && r < R && c >= 0 && c < C && grid[r][c] != null;
+  }
+
+  function focusCell(r: number, c: number) {
+    const k = `${r},${c}`;
+    const el = inputRefs.current[k];
+    if (el) {
+      el.focus();
+      el.select();
+    }
+  }
+
+  /**
+   * Move to next cell:
+   * - prefer DOWN if both down and right exist
+   * - only move right or down (no up/left)
+   */
+  function focusNextFrom(r: number, c: number) {
+    const downOk = isWhite(r + 1, c);
+    const rightOk = isWhite(r, c + 1);
+
+    if (downOk) return focusCell(r + 1, c);
+    if (rightOk) return focusCell(r, c + 1);
   }
 
   let idx = 0;
@@ -475,18 +625,41 @@ function CrosswordGrid({
 
                   {!reveal && (
                     <input
+                      ref={(el) => {
+                        inputRefs.current[`${r},${c}`] = el;
+                      }}
                       className="entry"
                       maxLength={1}
                       inputMode="text"
                       autoComplete="off"
                       value={typed}
                       style={{ fontSize }}
+                      onFocus={(e) => {
+                        // select existing letter so typing replaces it
+                        e.currentTarget.select();
+                      }}
                       onChange={(e) => {
+                        // Replace existing letter if user types new letter
                         const val = (e.target.value || "")
                           .toUpperCase()
                           .replace(/[^A-Z]/g, "")
                           .slice(0, 1);
-                        save({ ...entries, [key]: val });
+
+                        const next = { ...entries, [key]: val };
+                        save(next);
+
+                        // Auto-advance only after a real letter is entered
+                        if (val) {
+                          // wait a tick so input value updates cleanly
+                          requestAnimationFrame(() => focusNextFrom(r, c));
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        // Optional: if user presses Enter, go next too
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          focusNextFrom(r, c);
+                        }
                       }}
                     />
                   )}
