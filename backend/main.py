@@ -5,7 +5,7 @@ import os
 import random
 import re
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,15 +21,12 @@ from src.ai_clues import build_ai_clue_map
 
 app = FastAPI()
 
-# -----------------------------
-# CORS (fix OPTIONS 405)
-# -----------------------------
-# You can restrict allow_origins later to your frontend domain.
+# CORS (fix OPTIONS preflight)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
-    allow_methods=["*"],  # includes OPTIONS automatically
+    allow_methods=["*"],
     allow_headers=["*"],
 )
 
@@ -39,11 +36,8 @@ class GenerateIn(BaseModel):
     n_terms: int
 
 
-# -----------------------------
-# Simple in-memory response cache
-# -----------------------------
 _RESP_CACHE: Dict[str, Any] = {}
-_RESP_CACHE_TTL = 300.0  # seconds
+_RESP_CACHE_TTL = 300.0
 
 
 def _resp_cache_key(text: str, n_terms: int) -> str:
@@ -77,32 +71,48 @@ def _shift_placed_inplace(placed, roff: int, coff: int):
     return placed
 
 
-def _word_count_from_phrase(phrase: str) -> int:
-    # counts real "words" in the original phrase (not the joined crossword answer)
+def _word_count_phrase(phrase: str) -> int:
     return len(re.findall(r"[A-Za-z0-9]+", phrase or ""))
 
 
 def _append_word_count_if_needed(clue: str, phrase: str) -> str:
+    wc = _word_count_phrase(phrase)
     clue = (clue or "").strip()
     if not clue:
         return clue
-    wc = _word_count_from_phrase(phrase)
     if wc > 1:
-        # avoid double-appending
-        if re.search(r"\(\s*\d+\s+words\s*\)\s*$", clue, re.IGNORECASE):
-            return clue
-        return f"{clue} ({wc} words)"
+        if not re.search(r"\(\s*\d+\s+words\s*\)\s*$", clue, re.IGNORECASE):
+            return f"{clue} ({wc} words)"
     return clue
 
 
-# -----------------------------
-# Generation logic
-# -----------------------------
+def _leaks_answer(clue: str, answer: str, phrase: str) -> bool:
+    cl = (clue or "").lower()
+    a = re.sub(r"[^a-z]", "", (answer or "").lower())
+    cl_letters = re.sub(r"[^a-z]", "", cl)
+    if a and a in cl_letters:
+        return True
+    toks = re.findall(r"[A-Za-z0-9]+", phrase or "")
+    for t in toks:
+        tt = t.lower()
+        if len(tt) >= 4 and re.search(r"\b" + re.escape(tt) + r"\b", cl):
+            return True
+    return False
+
+
+def _safe_last_resort_clue(phrase: str) -> str:
+    # Never include the phrase; just use word count if needed.
+    wc = _word_count_phrase(phrase)
+    if wc > 1:
+        return f"Related concept from the material ({wc} words)"
+    return "Related concept from the material"
+
+
 def force_generate_best_effort(text: str, target_n: int):
     text = (text or "").strip()
     requested = max(2, min(69, int(target_n)))
 
-    # Soft cap only for very short text (prevents infinite struggling on tiny notes)
+    # soft cap only for very short text
     if len(text) < 120:
         used_target = min(requested, 12)
     elif len(text) < 250:
@@ -112,19 +122,16 @@ def force_generate_best_effort(text: str, target_n: int):
     else:
         used_target = requested
 
-    # Candidate pool + term map
     ranked, term_map = build_term_map_and_ranked_candidates(text, max(120, used_target * 6))
     if len(ranked) < 2:
         return None, None, {}, requested, used_target, 0, term_map, []
 
-    # Sentences (lightweight)
     try:
         doc = build_doc(text)
         sentences = getattr(doc, "sentences", None) or [s for s, _ in split_sentences_with_flags(text)]
     except Exception:
         sentences = [s for s, _ in split_sentences_with_flags(text)]
 
-    # Grid sizes scale with target
     if used_target <= 18:
         sizes = [15]
         tries_levels = [8, 14]
@@ -188,16 +195,12 @@ def force_generate_best_effort(text: str, target_n: int):
     grid_best, placed_best = best
     placed_answers = [p.answer for p in placed_best]
 
-    # AI clues only for placed answers
     clue_map = build_ai_clue_map(sentences, term_map, placed_answers)
     eligible_count = len(clue_map)
 
     return grid_best, placed_best, clue_map, requested, used_target, eligible_count, term_map, sentences
 
 
-# -----------------------------
-# Routes
-# -----------------------------
 @app.get("/")
 def root():
     return {"ok": True, "service": "CrosswordNotes API"}
@@ -243,7 +246,6 @@ def generate(inp: GenerateIn) -> Dict[str, Any]:
     across: List[List[Any]] = []
     down: List[List[Any]] = []
 
-    # Guarantee clue for every placed answer
     for idx, p in enumerate(placed):
         num = mp.get((p.row, p.col), 0) or (900 + idx)
 
@@ -255,11 +257,12 @@ def generate(inp: GenerateIn) -> Dict[str, Any]:
         elif isinstance(entry, str):
             clue = entry.strip()
 
-        # hard fallback
-        if not clue:
-            clue = "Key term from the passage"
-
         phrase = (term_map.get(p.answer) or p.answer).strip()
+
+        # FINAL safety gate: never leak answer / never be empty
+        if not clue or _leaks_answer(clue, p.answer, phrase) or len(clue) < 18:
+            clue = _safe_last_resort_clue(phrase)
+
         clue = _append_word_count_if_needed(clue, phrase)
 
         if p.direction == "ACROSS":
