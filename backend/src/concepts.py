@@ -5,8 +5,8 @@ import re
 import yake
 from functools import lru_cache
 
-# Limit the text processed by YAKE for speed
-MAX_CONCEPT_CHARS = 12000  # was 15000
+# Limit text passed to YAKE for speed
+MAX_CONCEPT_CHARS = 12000
 
 @dataclass
 class Concept:
@@ -24,14 +24,14 @@ def _crossword_answer(term: str) -> str:
 
 @lru_cache(maxsize=16)
 def _get_kw(top: int):
-    # YAKE init has overhead; cache a few common "top" sizes
-    top = int(max(50, min(2500, top)))
+    # YAKE initialization has overhead — cache instances
+    top = int(max(60, min(2000, top)))
     return yake.KeywordExtractor(lan="en", n=3, top=top)
 
 def extract_concepts(text: str, top_k: int = 30) -> list[Concept]:
     """
-    YAKE-only concept extraction (no spaCy).
-    Returns a list of Concept(term, score, evidence).
+    YAKE-only concept extraction (no spaCy / no NLTK).
+    Returns Concept(term, score, evidence).
     Higher score = better candidate.
     """
     text = (text or "").strip()
@@ -40,8 +40,8 @@ def extract_concepts(text: str, top_k: int = 30) -> list[Concept]:
 
     text2 = text[:MAX_CONCEPT_CHARS]
 
-    # pull more than we need, then filter hard
-    want = int(max(120, min(2000, top_k * 6)))
+    # Pull more than needed, filter hard
+    want = int(max(120, min(1600, top_k * 6)))
     kw = _get_kw(want)
     yake_hits = kw.extract_keywords(text2)
 
@@ -52,7 +52,6 @@ def extract_concepts(text: str, top_k: int = 30) -> list[Concept]:
         term = _clean_term(phrase)
         ans = _crossword_answer(term)
 
-        # keep answers crossword-friendly
         if len(ans) < 3 or len(ans) > 12:
             continue
         if not ans.isalpha():
@@ -61,17 +60,10 @@ def extract_concepts(text: str, top_k: int = 30) -> list[Concept]:
             continue
         seen_answers.add(ans)
 
-        # YAKE: lower score is better, so invert it
+        # YAKE lower is better -> invert
         score = 1.0 / (float(yake_score) + 1e-9)
 
-        concepts.append(
-            Concept(
-                term=term,
-                score=score,
-                evidence="YAKE",
-            )
-        )
-
+        concepts.append(Concept(term=term, score=score, evidence="YAKE"))
         if len(concepts) >= top_k:
             break
 

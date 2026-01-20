@@ -1,6 +1,3 @@
-# src/crossword.py
-# Dense-crossing, crossword-rule-safe generator
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -15,7 +12,7 @@ class Placement:
     answer: str
     row: int
     col: int
-    direction: str  # "ACROSS" or "DOWN"
+    direction: str
 
 def _empty_grid(size: int) -> List[List[Optional[str]]]:
     return [[None for _ in range(size)] for _ in range(size)]
@@ -69,7 +66,7 @@ def _can_place(grid, word: str, r0: int, c0: int, direction: str) -> Tuple[bool,
         if is_overlap:
             overlaps += 1
             has_across, has_down = _orientation_at_cell(grid, r, c)
-            # overlaps must be true crossings
+            # overlaps must be true crossings (no painting over same-direction run)
             if direction == ACROSS:
                 if has_across and not has_down:
                     return (False, 0)
@@ -90,9 +87,7 @@ def _can_place(grid, word: str, r0: int, c0: int, direction: str) -> Tuple[bool,
 def _place_word(grid, word: str, r0: int, c0: int, direction: str) -> None:
     dr, dc = (0, 1) if direction == ACROSS else (1, 0)
     for i, ch in enumerate(word):
-        r = r0 + dr * i
-        c = c0 + dc * i
-        grid[r][c] = ch
+        grid[r0 + dr * i][c0 + dc * i] = ch
 
 def _bounding_box(grid) -> Optional[Tuple[int, int, int, int]]:
     coords = [(r, c) for r in range(len(grid)) for c in range(len(grid[0])) if grid[r][c] is not None]
@@ -145,7 +140,6 @@ def _best_candidates_for_word(
 
     candidates: List[Tuple[float, int, int, str, int]] = []
 
-    # sample only a few indices (big speed win)
     L = len(word)
     if L <= idx_sample:
         idxs = list(range(L))
@@ -236,16 +230,13 @@ def generate_crossword(
     best_score = None
 
     def step_sample_count(n_left: int, placed_ct: int) -> int:
-        # smaller early, slightly larger later
         if placed_ct < 4:
             return min(n_left, 18 if max_words <= 20 else 22)
         return min(n_left, 22 if max_words <= 20 else 28)
 
-    # if we ever hit this, stop trying more restarts
     def good_enough(inter: int, word_ct: int) -> bool:
         if word_ct < max_words:
             return False
-        # dense enough: intersections roughly on the same order as word count
         return inter >= max(3, int(word_ct * 0.85))
 
     for _t in range(max(1, tries)):
@@ -256,10 +247,11 @@ def generate_crossword(
         rng.shuffle(remaining)
         remaining.sort(key=lambda w: len(w), reverse=True)
 
-        # Seed word: center across
+        # Seed word in center across
         w0 = remaining.pop(0)
         rr = size // 2
         cc = max(0, (size - len(w0)) // 2)
+
         ok, _ = _can_place(grid, w0, rr, cc, ACROSS)
         if not ok:
             placed0 = False
@@ -291,22 +283,17 @@ def generate_crossword(
             best_overlap = -1
             want_multi = len(placed) >= 4
 
-            # adapt effort as puzzle grows
-            # (keeps quality while staying fast)
+            # adaptive effort
             top_keep = 40 if len(placed) < 6 else 28
             anch_samp = anchor_sample if len(placed) < 6 else max(55, int(anchor_sample * 0.75))
             idx_samp = idx_sample if len(placed) < 6 else max(4, int(idx_sample * 0.75))
 
             for w in pool:
-                # quick skip: if word shares no letters with current grid
                 if not any((ch in letter_pos) for ch in set(w)):
                     continue
 
                 cands = _best_candidates_for_word(
-                    grid,
-                    w,
-                    letter_pos,
-                    rng=rng,
+                    grid, w, letter_pos, rng=rng,
                     top_keep=top_keep,
                     anchor_sample=anch_samp,
                     idx_sample=idx_samp,
@@ -329,11 +316,11 @@ def generate_crossword(
 
             (score, r0, c0, direction, overlaps), wbest = best_choice
 
-            # if we want multi-crossings but found only overlap=1, do ONE heavier sweep
+            # one heavier sweep if we want multi crossings but got overlap=1
             if want_multi and overlaps < 2:
                 bigger_pool = remaining[:]
                 rng.shuffle(bigger_pool)
-                bigger_pool = bigger_pool[:min(len(bigger_pool), 40)]  # smaller than 55
+                bigger_pool = bigger_pool[:min(len(bigger_pool), 40)]
 
                 best_choice2 = best_choice
                 best_overlap2 = overlaps
@@ -342,10 +329,7 @@ def generate_crossword(
                     if not any((ch in letter_pos) for ch in set(w)):
                         continue
                     cands = _best_candidates_for_word(
-                        grid,
-                        w,
-                        letter_pos,
-                        rng=rng,
+                        grid, w, letter_pos, rng=rng,
                         top_keep=36,
                         anchor_sample=max(60, anch_samp),
                         idx_sample=idx_sample,
@@ -375,12 +359,9 @@ def generate_crossword(
             if wbest in remaining:
                 remaining.remove(wbest)
 
-            # update letter positions incrementally
             dr, dc = (0, 1) if direction == ACROSS else (1, 0)
             for i, ch in enumerate(wbest):
-                rr3 = r0 + dr * i
-                cc3 = c0 + dc * i
-                letter_pos.setdefault(ch, []).append((rr3, cc3))
+                letter_pos.setdefault(ch, []).append((r0 + dr * i, c0 + dc * i))
 
         inter = _count_intersections(grid)
         box = _bounding_box(grid)
@@ -393,7 +374,6 @@ def generate_crossword(
             best_grid = grid
             best_placed = placed
 
-            # EARLY STOP when we hit full size with decent density
             if good_enough(inter, word_ct):
                 break
 

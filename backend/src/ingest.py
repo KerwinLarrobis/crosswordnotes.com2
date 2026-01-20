@@ -1,32 +1,47 @@
-import os
 import re
-import nltk
-
-# --- NLTK data on cloud hosts (Render) ---
-# Render containers start empty, so we ensure punkt is available.
-# We store it in a writable local folder so downloads persist within the container.
-_NLTK_DIR = os.path.join(os.path.dirname(__file__), ".nltk_data")
-os.makedirs(_NLTK_DIR, exist_ok=True)
-if _NLTK_DIR not in nltk.data.path:
-    nltk.data.path.append(_NLTK_DIR)
-
-# Download quietly if missing (won't spam logs)
-try:
-    nltk.data.find("tokenizers/punkt")
-except LookupError:
-    nltk.download("punkt", download_dir=_NLTK_DIR, quiet=True)
-
-try:
-    nltk.data.find("tokenizers/punkt_tab")
-except LookupError:
-    # newer NLTK sometimes expects this
-    nltk.download("punkt_tab", download_dir=_NLTK_DIR, quiet=True)
 
 
 def _clean_text(text: str) -> str:
     text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"[ \t]+", " ", text)
+    # Collapse excessive blank lines
+    text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+def _split_sentences_fast(text: str):
+    """
+    Lightweight sentence split:
+    - Splits on punctuation boundaries
+    - Also treats short lines / bullet lines as sentence-like units
+    - Avoids heavy NLP dependencies entirely (faster + no downloads)
+    """
+    text = _clean_text(text)
+    if not text:
+        return []
+
+    # First split by lines to preserve bullets/headers
+    lines = [ln.strip() for ln in text.split("\n")]
+    units = []
+    for ln in lines:
+        if not ln:
+            continue
+        # If it's a bullet/header-like line, keep as a unit
+        if re.match(r"^(\-|\*|•|\d+\.|\w+:\s)", ln) and len(ln) <= 240:
+            units.append(ln)
+            continue
+        # Otherwise, keep it for punctuation splitting
+        units.append(ln)
+
+    joined = " ".join(units)
+    # Split on sentence-ending punctuation
+    parts = re.split(r"(?<=[.!?])\s+", joined)
+    out = []
+    for p in parts:
+        s = p.strip()
+        if len(s) >= 8:
+            out.append(s)
+    return out
 
 
 def build_doc(text: str):
@@ -34,24 +49,9 @@ def build_doc(text: str):
     Returns a lightweight object with:
       - text
       - sentences (list[str])
-
-    This avoids heavy NLP work inside the request path when possible.
     """
     text = _clean_text(text)
-
-    # Sentence split using NLTK (robust + fast)
-    try:
-        sents = nltk.sent_tokenize(text)
-    except Exception:
-        # ultra-safe fallback
-        sents = re.split(r"(?<=[.!?])\s+", text)
-
-    # Clean sentences a bit
-    sentences = []
-    for s in sents:
-        s = s.strip()
-        if len(s) >= 8:
-            sentences.append(s)
+    sentences = _split_sentences_fast(text)
 
     class Doc:
         pass
