@@ -1,4 +1,5 @@
 import re
+from typing import List, Tuple
 
 
 def _clean_text(text: str) -> str:
@@ -9,7 +10,7 @@ def _clean_text(text: str) -> str:
     return text.strip()
 
 
-def _split_sentences_fast(text: str):
+def _split_sentences_fast(text: str) -> List[str]:
     """
     Lightweight sentence split:
     - Splits on punctuation boundaries
@@ -22,7 +23,7 @@ def _split_sentences_fast(text: str):
 
     # First split by lines to preserve bullets/headers
     lines = [ln.strip() for ln in text.split("\n")]
-    units = []
+    units: List[str] = []
     for ln in lines:
         if not ln:
             continue
@@ -30,17 +31,35 @@ def _split_sentences_fast(text: str):
         if re.match(r"^(\-|\*|•|\d+\.|\w+:\s)", ln) and len(ln) <= 240:
             units.append(ln)
             continue
-        # Otherwise, keep it for punctuation splitting
         units.append(ln)
 
     joined = " ".join(units)
+
     # Split on sentence-ending punctuation
     parts = re.split(r"(?<=[.!?])\s+", joined)
-    out = []
+    out: List[str] = []
     for p in parts:
         s = p.strip()
         if len(s) >= 8:
             out.append(s)
+    return out
+
+
+def split_sentences_with_flags(text: str) -> List[Tuple[str, bool]]:
+    """
+    Returns [(sentence, is_question_like)].
+
+    We mark question-like sentences to help concept extraction avoid
+    pulling answers mostly from prompts/questions.
+    """
+    sents = _split_sentences_fast(text)
+    out: List[Tuple[str, bool]] = []
+    for s in sents:
+        ss = s.strip()
+        if not ss:
+            continue
+        is_q = bool(re.match(r"^\s*(question|q)\s*[:\-]", ss, re.IGNORECASE)) or ("?" in ss)
+        out.append((ss, is_q))
     return out
 
 
