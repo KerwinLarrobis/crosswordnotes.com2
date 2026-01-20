@@ -155,7 +155,6 @@ def _answer_quality_ok(ans: str) -> bool:
         return False
     if ans in BANNED_GENERIC or ans in BANNED_INCIDENTAL:
         return False
-    # avoid garbage like AAAAA or very low variety
     uniq = len(set(ans))
     if L >= 8 and uniq <= 3:
         return False
@@ -224,7 +223,6 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
     headers = extract_header_phrases(text)
 
     try:
-        # MUCH cheaper than before (concepts.py is cached + lighter)
         raw = extract_concepts(text, top_k=max(160, target_n * 10))
     except Exception:
         raw = []
@@ -239,7 +237,6 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
         nonq = freq_nonq.get(ans, 0)
         q = freq_q.get(ans, 0)
 
-        # must appear at least once outside questions
         if nonq <= 0:
             return
 
@@ -257,7 +254,6 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
             score += 0.8
         if looks_like_formula_line(p):
             score += 1.0
-
         if 5 <= len(ans) <= 10:
             score += 0.6
 
@@ -380,7 +376,6 @@ def _sizes_for_n(n: int):
     return [21]
 
 def _tries_levels_for_n(n: int):
-    # fewer restarts than before (speed), but still good quality
     if n <= 18:
         return [8, 14]
     if n <= 30:
@@ -390,7 +385,6 @@ def _tries_levels_for_n(n: int):
     return [14, 24]
 
 def _crossword_knobs(n: int):
-    # tuned for speed while keeping dense grids
     if n <= 18:
         return dict(top_k_pick=7, anchor_sample=80, idx_sample=6)
     if n <= 30:
@@ -404,10 +398,18 @@ def _seed_from_text_and_n(text: str, n: int) -> int:
     return int(h[:8], 16)
 
 def _fallback_clue_from_term(term: str) -> str:
+    """
+    This should almost never run now (ai_clues guarantees coverage),
+    but if it does: avoid fake/meta phrases.
+    """
     term = _normalize_ws(term)
+    if not term:
+        return "Complete the missing term: ____"
     words = re.findall(r"[A-Za-z0-9]+", term.replace('"', ""))
-    snippet = " ".join(words[:10]).strip()
-    return f"Text mentions: {snippet}" if snippet else "Context clue from the text"
+    snippet = " ".join(words[:14]).strip()
+    if not snippet:
+        return "Complete the missing term: ____"
+    return f"Complete the missing term: {snippet}"
 
 
 # -----------------------------
@@ -433,7 +435,6 @@ def force_generate_best_effort(text: str, target_n: int):
         except Exception:
             sentences = [s for s, _ in split_sentences_with_flags(text)]
 
-        # cache candidates at a bucket size so retries are fast
         bucket = 30 if capped_target <= 18 else 40 if capped_target <= 30 else 50
         ranked, term_map = build_term_map_and_ranked_candidates(text, bucket)
 
