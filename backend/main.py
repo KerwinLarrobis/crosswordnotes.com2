@@ -3,8 +3,9 @@ from __future__ import annotations
 import hashlib
 import os
 import random
+import re
 import time
-from typing import Any, Dict
+from typing import Any, Dict, List, Tuple
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,13 +24,12 @@ app = FastAPI()
 # -----------------------------
 # CORS (fix OPTIONS 405)
 # -----------------------------
-# NOTE: In production you can restrict origins to your frontend domain.
-# For now keep it permissive to unblock.
+# You can restrict allow_origins later to your frontend domain.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
-    allow_methods=["*"],      # includes OPTIONS automatically
+    allow_methods=["*"],  # includes OPTIONS automatically
     allow_headers=["*"],
 )
 
@@ -40,10 +40,10 @@ class GenerateIn(BaseModel):
 
 
 # -----------------------------
-# Small in-memory cache
+# Simple in-memory response cache
 # -----------------------------
 _RESP_CACHE: Dict[str, Any] = {}
-_RESP_CACHE_TTL = 300.0
+_RESP_CACHE_TTL = 300.0  # seconds
 
 
 def _resp_cache_key(text: str, n_terms: int) -> str:
@@ -77,11 +77,32 @@ def _shift_placed_inplace(placed, roff: int, coff: int):
     return placed
 
 
+def _word_count_from_phrase(phrase: str) -> int:
+    # counts real "words" in the original phrase (not the joined crossword answer)
+    return len(re.findall(r"[A-Za-z0-9]+", phrase or ""))
+
+
+def _append_word_count_if_needed(clue: str, phrase: str) -> str:
+    clue = (clue or "").strip()
+    if not clue:
+        return clue
+    wc = _word_count_from_phrase(phrase)
+    if wc > 1:
+        # avoid double-appending
+        if re.search(r"\(\s*\d+\s+words\s*\)\s*$", clue, re.IGNORECASE):
+            return clue
+        return f"{clue} ({wc} words)"
+    return clue
+
+
+# -----------------------------
+# Generation logic
+# -----------------------------
 def force_generate_best_effort(text: str, target_n: int):
     text = (text or "").strip()
     requested = max(2, min(69, int(target_n)))
 
-    # Soft cap only for very short text
+    # Soft cap only for very short text (prevents infinite struggling on tiny notes)
     if len(text) < 120:
         used_target = min(requested, 12)
     elif len(text) < 250:
@@ -167,12 +188,16 @@ def force_generate_best_effort(text: str, target_n: int):
     grid_best, placed_best = best
     placed_answers = [p.answer for p in placed_best]
 
+    # AI clues only for placed answers
     clue_map = build_ai_clue_map(sentences, term_map, placed_answers)
     eligible_count = len(clue_map)
 
     return grid_best, placed_best, clue_map, requested, used_target, eligible_count, term_map, sentences
 
 
+# -----------------------------
+# Routes
+# -----------------------------
 @app.get("/")
 def root():
     return {"ok": True, "service": "CrosswordNotes API"}
@@ -215,25 +240,27 @@ def generate(inp: GenerateIn) -> Dict[str, Any]:
     nums = compute_numbers(grid)
     mp = number_map(nums)
 
-    across = []
-    down = []
+    across: List[List[Any]] = []
+    down: List[List[Any]] = []
 
     # Guarantee clue for every placed answer
     for idx, p in enumerate(placed):
         num = mp.get((p.row, p.col), 0) or (900 + idx)
 
         entry = clue_map.get(p.answer) or {}
-        clue = (entry.get("clue") or "").strip() if isinstance(entry, dict) else str(entry).strip()
-        ctype = (entry.get("type") or "").strip() if isinstance(entry, dict) else ""
+        clue = ""
 
+        if isinstance(entry, dict):
+            clue = (entry.get("clue") or "").strip()
+        elif isinstance(entry, str):
+            clue = entry.strip()
+
+        # hard fallback
         if not clue:
-            term = (term_map.get(p.answer) or p.answer).strip()
-            clue = term if term else "Key term from the passage"
-            ctype = "descriptive"
+            clue = "Key term from the passage"
 
-        # Optional: append type label (keeps frontend unchanged)
-        if ctype:
-            clue = f"{clue} [{ctype}]"
+        phrase = (term_map.get(p.answer) or p.answer).strip()
+        clue = _append_word_count_if_needed(clue, phrase)
 
         if p.direction == "ACROSS":
             across.append([num, clue, p.answer])
