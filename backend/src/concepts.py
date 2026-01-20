@@ -1,9 +1,12 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 import re
 import yake
+from functools import lru_cache
 
 # Limit the text processed by YAKE for speed
-MAX_CONCEPT_CHARS = 15000
+MAX_CONCEPT_CHARS = 12000  # was 15000
 
 @dataclass
 class Concept:
@@ -19,6 +22,12 @@ def _clean_term(term: str) -> str:
 def _crossword_answer(term: str) -> str:
     return re.sub(r"[^A-Za-z]", "", term or "").upper()
 
+@lru_cache(maxsize=16)
+def _get_kw(top: int):
+    # YAKE init has overhead; cache a few common "top" sizes
+    top = int(max(50, min(2500, top)))
+    return yake.KeywordExtractor(lan="en", n=3, top=top)
+
 def extract_concepts(text: str, top_k: int = 30) -> list[Concept]:
     """
     YAKE-only concept extraction (no spaCy).
@@ -31,8 +40,9 @@ def extract_concepts(text: str, top_k: int = 30) -> list[Concept]:
 
     text2 = text[:MAX_CONCEPT_CHARS]
 
-    # n=3 means up to 3-word keyphrases
-    kw = yake.KeywordExtractor(lan="en", n=3, top=top_k * 4)
+    # pull more than we need, then filter hard
+    want = int(max(120, min(2000, top_k * 6)))
+    kw = _get_kw(want)
     yake_hits = kw.extract_keywords(text2)
 
     concepts: list[Concept] = []

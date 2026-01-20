@@ -14,7 +14,7 @@ from src.concepts import extract_concepts
 from src.crossword import generate_crossword
 from src.numbering import compute_numbers, number_map
 
-from ai_clues import build_ai_clue_map
+from src.ai_clues import build_ai_clue_map
 
 app = FastAPI()
 
@@ -165,12 +165,10 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
     text = text or ""
     sent_flags = split_sentences_with_flags(text)
 
-    # IMPORTANT: do NOT allow question-only nouns to become answers
     freq_nonq: Dict[str, int] = {}
     freq_q: Dict[str, int] = {}
 
     for s, is_q in sent_flags:
-        # hard skip "Question:" lines entirely for answer extraction
         if re.match(r"^\s*(question|q)\s*[:\-]", s, re.IGNORECASE):
             continue
 
@@ -189,7 +187,7 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
     headers = extract_header_phrases(text)
 
     try:
-        raw = extract_concepts(text, top_k=max(260, target_n * 20))
+        raw = extract_concepts(text, top_k=max(180, target_n * 12))
     except Exception:
         raw = []
 
@@ -207,7 +205,6 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
         nonq = freq_nonq.get(ans, 0)
         q = freq_q.get(ans, 0)
 
-        # HARD RULE: candidate must appear at least once outside questions
         if nonq <= 0:
             return
 
@@ -360,14 +357,13 @@ def _seed_from_text_and_n(text: str, n: int) -> int:
     h = hashlib.sha1(f"{n}:{text}".encode("utf-8", errors="ignore")).hexdigest()
     return int(h[:8], 16)
 
-
 def _fallback_clue_from_term(term: str) -> str:
     term = _normalize_ws(term)
     if not term:
-        return "From your notes: term mentioned"
+        return "In your notes: term mentioned"
     words = re.findall(r"[A-Za-z0-9]+", term.replace('"', ""))
     snippet = " ".join(words[:10]).strip()
-    return f"From your notes: {snippet}" if snippet else "From your notes: term mentioned"
+    return f"In your notes: {snippet}" if snippet else "In your notes: term mentioned"
 
 
 # -----------------------------
@@ -397,7 +393,7 @@ def force_generate_best_effort(text: str, target_n: int):
     if len(ranked) < 2:
         return None, None, {}, requested, capped_target, 0, term_map, sentences
 
-    pool_window = max(140, capped_target * 8)
+    pool_window = max(120, capped_target * 7)
     pool = ranked[:pool_window]
 
     sizes = _sizes_for_n(capped_target)
@@ -498,7 +494,6 @@ def generate(inp: GenerateIn) -> Dict[str, Any]:
 
         clue = clue_map.get(p.answer, "")
         if not clue:
-            # fallback grounded clue (prevents "43 placed but 4 clues")
             term = (term_map.get(p.answer) or p.answer).strip()
             clue = _fallback_clue_from_term(term)
 
