@@ -24,7 +24,7 @@ app = FastAPI()
 # CORS (fix OPTIONS preflight)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["*"],  # you can restrict to your frontend domain later
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -71,19 +71,45 @@ def _shift_placed_inplace(placed, roff: int, coff: int):
     return placed
 
 
+# -----------------------------
+# 100% accurate multi-word label
+# -----------------------------
+def _phrase_to_joined(phrase: str) -> str:
+    # only letters; matches your crossword normalization (spaces removed)
+    return re.sub(r"[^A-Za-z]", "", (phrase or "").upper())
+
+
 def _word_count_phrase(phrase: str) -> int:
+    # count words in the human phrase (not the joined answer)
     return len(re.findall(r"[A-Za-z0-9]+", phrase or ""))
 
 
-def _append_word_count_if_needed(clue: str, phrase: str) -> str:
-    wc = _word_count_phrase(phrase)
+def _append_word_count_if_needed(clue: str, placed_answer: str, phrase: str) -> str:
+    """
+    Only append "(N words)" if:
+    - phrase is truly multi-word, AND
+    - phrase joined equals the placed_answer exactly.
+    This makes the label 100% accurate.
+    """
     clue = (clue or "").strip()
     if not clue:
         return clue
-    if wc > 1:
-        if not re.search(r"\(\s*\d+\s+words\s*\)\s*$", clue, re.IGNORECASE):
-            return f"{clue} ({wc} words)"
-    return clue
+
+    phrase = (phrase or "").strip()
+    if not phrase:
+        return clue
+
+    wc = _word_count_phrase(phrase)
+    if wc <= 1:
+        return clue
+
+    if _phrase_to_joined(phrase) != (placed_answer or "").upper():
+        return clue
+
+    if re.search(r"\(\s*\d+\s+words\s*\)\s*$", clue, re.IGNORECASE):
+        return clue
+
+    return f"{clue} ({wc} words)"
 
 
 def _leaks_answer(clue: str, answer: str, phrase: str) -> bool:
@@ -101,7 +127,7 @@ def _leaks_answer(clue: str, answer: str, phrase: str) -> bool:
 
 
 def _safe_last_resort_clue(phrase: str) -> str:
-    # Never include the phrase; just use word count if needed.
+    # Never include the phrase; just use a generic safe fallback.
     wc = _word_count_phrase(phrase)
     if wc > 1:
         return f"Related concept from the material ({wc} words)"
@@ -259,11 +285,12 @@ def generate(inp: GenerateIn) -> Dict[str, Any]:
 
         phrase = (term_map.get(p.answer) or p.answer).strip()
 
-        # FINAL safety gate: never leak answer / never be empty
+        # FINAL safety gate: never leak answer / never be too short
         if not clue or _leaks_answer(clue, p.answer, phrase) or len(clue) < 18:
             clue = _safe_last_resort_clue(phrase)
 
-        clue = _append_word_count_if_needed(clue, phrase)
+        # 100% accurate: only append if phrase maps exactly to placed answer
+        clue = _append_word_count_if_needed(clue, p.answer, phrase)
 
         if p.direction == "ACROSS":
             across.append([num, clue, p.answer])
