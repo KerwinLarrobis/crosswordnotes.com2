@@ -24,7 +24,7 @@ app = FastAPI()
 # CORS (fix OPTIONS preflight)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # you can restrict to your frontend domain later
+    allow_origins=["*"],  # restrict later if you want
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -74,14 +74,19 @@ def _shift_placed_inplace(placed, roff: int, coff: int):
 # -----------------------------
 # 100% accurate multi-word label
 # -----------------------------
+_WORDS_SUFFIX_RE = re.compile(r"\(\s*\d+\s+words\s*\)\s*$", re.IGNORECASE)
+
+
 def _phrase_to_joined(phrase: str) -> str:
-    # only letters; matches your crossword normalization (spaces removed)
     return re.sub(r"[^A-Za-z]", "", (phrase or "").upper())
 
 
 def _word_count_phrase(phrase: str) -> int:
-    # count words in the human phrase (not the joined answer)
     return len(re.findall(r"[A-Za-z0-9]+", phrase or ""))
+
+
+def _strip_words_suffix(clue: str) -> str:
+    return _WORDS_SUFFIX_RE.sub("", (clue or "").strip()).strip()
 
 
 def _append_word_count_if_needed(clue: str, placed_answer: str, phrase: str) -> str:
@@ -106,8 +111,8 @@ def _append_word_count_if_needed(clue: str, placed_answer: str, phrase: str) -> 
     if _phrase_to_joined(phrase) != (placed_answer or "").upper():
         return clue
 
-    if re.search(r"\(\s*\d+\s+words\s*\)\s*$", clue, re.IGNORECASE):
-        return clue
+    # Ensure we don't keep a wrong suffix that came from anywhere else
+    clue = _strip_words_suffix(clue)
 
     return f"{clue} ({wc} words)"
 
@@ -126,11 +131,8 @@ def _leaks_answer(clue: str, answer: str, phrase: str) -> bool:
     return False
 
 
-def _safe_last_resort_clue(phrase: str) -> str:
-    # Never include the phrase; just use a generic safe fallback.
-    wc = _word_count_phrase(phrase)
-    if wc > 1:
-        return f"Related concept from the material ({wc} words)"
+def _safe_last_resort_clue() -> str:
+    # IMPORTANT: no word-count here (word-count must ONLY be appended by the 100% accurate function)
     return "Related concept from the material"
 
 
@@ -285,9 +287,12 @@ def generate(inp: GenerateIn) -> Dict[str, Any]:
 
         phrase = (term_map.get(p.answer) or p.answer).strip()
 
+        # Always strip any suffix that might have been added elsewhere (AI or old code)
+        clue = _strip_words_suffix(clue)
+
         # FINAL safety gate: never leak answer / never be too short
         if not clue or _leaks_answer(clue, p.answer, phrase) or len(clue) < 18:
-            clue = _safe_last_resort_clue(phrase)
+            clue = _safe_last_resort_clue()
 
         # 100% accurate: only append if phrase maps exactly to placed answer
         clue = _append_word_count_if_needed(clue, p.answer, phrase)
