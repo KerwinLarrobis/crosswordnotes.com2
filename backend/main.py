@@ -14,8 +14,7 @@ from src.concepts import extract_concepts
 from src.crossword import generate_crossword
 from src.numbering import compute_numbers, number_map
 
-from src.ai_clues import build_ai_clue_map
-
+from ai_clues import build_ai_clue_bundle
 
 app = FastAPI()
 
@@ -33,53 +32,30 @@ class GenerateIn(BaseModel):
 
 
 # -----------------------------
-# Response cache (instant repeats)
+# Cache (instant repeats)
 # -----------------------------
-_RESP_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
-_RESP_CACHE_MAX = 300
+_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+_CACHE_MAX = 300
 
-def _resp_cache_key(text: str, n_terms: int) -> str:
+def _cache_key(text: str, n_terms: int) -> str:
     return hashlib.sha1(f"{n_terms}:{text}".encode("utf-8", errors="ignore")).hexdigest()
 
-def _resp_cache_get(k: str):
-    v = _RESP_CACHE.get(k)
+def _cache_get(k: str):
+    v = _CACHE.get(k)
     if v is None:
         return None
-    _RESP_CACHE.move_to_end(k)
+    _CACHE.move_to_end(k)
     return v
 
-def _resp_cache_set(k: str, v: Dict[str, Any]):
-    _RESP_CACHE[k] = v
-    _RESP_CACHE.move_to_end(k)
-    while len(_RESP_CACHE) > _RESP_CACHE_MAX:
-        _RESP_CACHE.popitem(last=False)
+def _cache_set(k: str, v: Dict[str, Any]):
+    _CACHE[k] = v
+    _CACHE.move_to_end(k)
+    while len(_CACHE) > _CACHE_MAX:
+        _CACHE.popitem(last=False)
 
 
 # -----------------------------
-# Text-level caches (big speed win on retries)
-# -----------------------------
-_TEXT_CACHE_MAX = 80
-_TEXT_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
-
-def _text_hash(text: str) -> str:
-    return hashlib.sha1((text or "").encode("utf-8", errors="ignore")).hexdigest()
-
-def _text_cache_get(h: str):
-    v = _TEXT_CACHE.get(h)
-    if v is None:
-        return None
-    _TEXT_CACHE.move_to_end(h)
-    return v
-
-def _text_cache_set(h: str, v: Dict[str, Any]):
-    _TEXT_CACHE[h] = v
-    _TEXT_CACHE.move_to_end(h)
-    while len(_TEXT_CACHE) > _TEXT_CACHE_MAX:
-        _TEXT_CACHE.popitem(last=False)
-
-
-# -----------------------------
-# Extraction helpers
+# Extraction helpers (better answers)
 # -----------------------------
 STOPWORDS = {
     "the","and","or","to","of","in","a","an","is","it","that","this","with","for","on","as","at",
@@ -140,27 +116,12 @@ def extract_header_phrases(text: str) -> List[str]:
 def join_multiword_if_proper(orig_tokens: List[str]) -> str:
     if len(orig_tokens) < 2:
         return ""
-    if not all(len(t) >= 2 and t[0].isupper() and t[1:].islower() for t in orig_tokens[:3]):
+    if not all(len(t) >= 2 and t[0].isupper() and t[1:].islower() for t in orig_tokens[:4]):
         return ""
-    joined = "".join(clean_token(t) for t in orig_tokens[:3])
+    joined = "".join(clean_token(t) for t in orig_tokens[:4])
     if MIN_LEN <= len(joined) <= MAX_LEN and joined.isalpha():
         return joined
     return ""
-
-def _answer_quality_ok(ans: str) -> bool:
-    if not ans or not ans.isalpha():
-        return False
-    L = len(ans)
-    if L < MIN_LEN or L > MAX_LEN:
-        return False
-    if ans in BANNED_GENERIC or ans in BANNED_INCIDENTAL:
-        return False
-    uniq = len(set(ans))
-    if L >= 8 and uniq <= 3:
-        return False
-    if L >= 10 and uniq <= 4:
-        return False
-    return True
 
 def pick_grid_answer_from_phrase(phrase: str) -> str:
     if not phrase:
@@ -170,7 +131,7 @@ def pick_grid_answer_from_phrase(phrase: str) -> str:
         return ""
 
     joined = join_multiword_if_proper(orig)
-    if joined and _answer_quality_ok(joined):
+    if joined and joined not in BANNED_GENERIC and joined not in BANNED_INCIDENTAL:
         return joined
 
     toks = [clean_token(t) for t in orig]
@@ -183,8 +144,7 @@ def pick_grid_answer_from_phrase(phrase: str) -> str:
         L = len(w)
         size_bonus = 3 if 5 <= L <= 10 else 2 if 3 <= L <= 12 else 0
         penalty = 1 if w in {"SAME", "EQUAL", "NET"} else 0
-        variety = len(set(w))
-        return (size_bonus, variety, L, -penalty)
+        return (size_bonus, L, -penalty)
 
     seen = set()
     pool = []
@@ -195,16 +155,22 @@ def pick_grid_answer_from_phrase(phrase: str) -> str:
 
     pool.sort(key=score, reverse=True)
     ans = pool[0]
-    return ans if _answer_quality_ok(ans) else ""
+    if not ans.isalpha():
+        return ""
+    if len(ans) < MIN_LEN or len(ans) > MAX_LEN:
+        return ""
+    return ans
 
 def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List[str], Dict[str, str]]:
     text = text or ""
     sent_flags = split_sentences_with_flags(text)
 
+    # IMPORTANT: do NOT allow question-only nouns to become answers
     freq_nonq: Dict[str, int] = {}
     freq_q: Dict[str, int] = {}
 
     for s, is_q in sent_flags:
+        # hard skip "Question:" lines entirely for answer extraction
         if re.match(r"^\s*(question|q)\s*[:\-]", s, re.IGNORECASE):
             continue
 
@@ -223,7 +189,7 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
     headers = extract_header_phrases(text)
 
     try:
-        raw = extract_concepts(text, top_k=max(160, target_n * 10))
+        raw = extract_concepts(text, top_k=max(320, target_n * 24))
     except Exception:
         raw = []
 
@@ -231,12 +197,17 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
     term_map: Dict[str, str] = {}
 
     def add_candidate(ans: str, phrase: str, base: float):
-        if not _answer_quality_ok(ans):
+        if not ans:
+            return
+        if ans in BANNED_GENERIC or ans in BANNED_INCIDENTAL:
+            return
+        if len(ans) < MIN_LEN or len(ans) > MAX_LEN:
             return
 
         nonq = freq_nonq.get(ans, 0)
         q = freq_q.get(ans, 0)
 
+        # HARD RULE: candidate must appear at least once outside questions
         if nonq <= 0:
             return
 
@@ -254,6 +225,7 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
             score += 0.8
         if looks_like_formula_line(p):
             score += 1.0
+
         if 5 <= len(ans) <= 10:
             score += 0.6
 
@@ -277,7 +249,7 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
         if ans:
             add_candidate(ans, phrase, base=3.0)
 
-    for w, _ct in sorted(freq_nonq.items(), key=lambda kv: (kv[1], len(kv[0])), reverse=True)[:900]:
+    for w, ct in sorted(freq_nonq.items(), key=lambda kv: (kv[1], len(kv[0])), reverse=True)[:1600]:
         add_candidate(w, w, base=1.2)
 
     ranked = sorted(cand_score.keys(), key=lambda a: cand_score[a], reverse=True)
@@ -364,142 +336,176 @@ def _shift_placed_inplace(placed, roff: int, coff: int):
 
 
 # -----------------------------
-# Speed knobs
+# FAST settings (scaled for 69)
 # -----------------------------
 def _sizes_for_n(n: int):
+    # Larger puzzles need larger base grid to reach target placements.
     if n <= 18:
         return [15]
     if n <= 30:
         return [17]
     if n <= 42:
         return [19]
-    return [21]
+    if n <= 55:
+        return [21]
+    return [23]  # for 56–69
 
 def _tries_levels_for_n(n: int):
+    # More tries increases placement success; still bounded by TIME_BUDGET.
     if n <= 18:
-        return [8, 14]
-    if n <= 30:
         return [10, 18]
-    if n <= 42:
-        return [12, 22]
-    return [14, 24]
-
-def _crossword_knobs(n: int):
-    if n <= 18:
-        return dict(top_k_pick=7, anchor_sample=80, idx_sample=6)
     if n <= 30:
-        return dict(top_k_pick=7, anchor_sample=85, idx_sample=6)
+        return [12, 22]
     if n <= 42:
-        return dict(top_k_pick=8, anchor_sample=90, idx_sample=6)
-    return dict(top_k_pick=8, anchor_sample=95, idx_sample=6)
+        return [14, 26]
+    if n <= 55:
+        return [16, 30]
+    return [18, 34]
 
 def _seed_from_text_and_n(text: str, n: int) -> int:
     h = hashlib.sha1(f"{n}:{text}".encode("utf-8", errors="ignore")).hexdigest()
     return int(h[:8], 16)
 
-def _fallback_clue_from_term(term: str) -> str:
+
+def _word_count_for_answer(answer: str, term_map: Dict[str, str]) -> int:
     """
-    This should almost never run now (ai_clues guarantees coverage),
-    but if it does: avoid fake/meta phrases.
+    If the joined answer came from a multiword proper phrase,
+    term_map[ANSWER] often contains the original phrase.
+    We compute an approximate word count for display.
+    """
+    phrase = (term_map.get(answer) or "").strip()
+    if not phrase:
+        return 1
+    words = re.findall(r"[A-Za-z]+", phrase)
+    # If phrase includes the answer as a single token, don't inflate
+    if len(words) <= 1:
+        return 1
+    # Cap to avoid weird headers producing massive counts
+    return max(1, min(6, len(words)))
+
+def _format_clue_with_meta(clue: str, clue_type: str, n_words: int) -> str:
+    clue = _normalize_ws(clue).strip()
+    t = (clue_type or "").strip().lower()
+    if not t:
+        # heuristic fallback
+        if "____" in clue:
+            t = "fill-blank"
+        elif clue.endswith("?"):
+            t = "descriptive"
+        else:
+            t = "descriptive"
+    label = f"[{t}]"
+    if n_words and n_words > 1:
+        return f"{clue} ({n_words} words) {label}"
+    return f"{clue} {label}"
+
+
+def _fallback_clue(term: str) -> Tuple[str, str]:
+    """
+    Safe last resort (no fake phrases like 'from your notes').
     """
     term = _normalize_ws(term)
     if not term:
-        return "Complete the missing term: ____"
+        return ("Complete the missing term: ____", "fill-blank")
     words = re.findall(r"[A-Za-z0-9]+", term.replace('"', ""))
-    snippet = " ".join(words[:14]).strip()
+    snippet = " ".join(words[:12]).strip()
     if not snippet:
-        return "Complete the missing term: ____"
-    return f"Complete the missing term: {snippet}"
+        return ("Complete the missing term: ____", "fill-blank")
+    return (f"Complete this note: {snippet}", "fill-blank")
 
 
 # -----------------------------
-# Generation pipeline
+# Generation pipeline (NO 50-cap)
 # -----------------------------
 def force_generate_best_effort(text: str, target_n: int):
     text = (text or "").strip()
     requested = max(2, min(69, int(target_n)))
 
-    capped_target = min(requested, 50)
+    # No hard cap at 50 anymore.
+    capped_target = requested
 
-    # total time budget (crossword only). Clues are separate.
-    TIME_BUDGET = 0.85 if capped_target <= 18 else 1.15 if capped_target <= 30 else 1.45 if capped_target <= 42 else 1.75
+    # Larger targets need slightly more time budget or they will under-place.
+    # This is ONLY the grid-generation budget; clue generation is separate.
+    if capped_target <= 18:
+        TIME_BUDGET = 1.05
+    elif capped_target <= 30:
+        TIME_BUDGET = 1.40
+    elif capped_target <= 42:
+        TIME_BUDGET = 1.85
+    elif capped_target <= 55:
+        TIME_BUDGET = 2.35
+    else:
+        TIME_BUDGET = 2.95
+
     t0 = time.perf_counter()
 
-    th = _text_hash(text)
-    cached = _text_cache_get(th)
-
-    if cached is None:
-        try:
-            doc = build_doc(text)
-            sentences = getattr(doc, "sentences", None) or [s for s, _ in split_sentences_with_flags(text)]
-        except Exception:
+    try:
+        doc = build_doc(text)
+        sentences = getattr(doc, "sentences", None)
+        if not sentences:
             sentences = [s for s, _ in split_sentences_with_flags(text)]
+    except Exception:
+        sentences = [s for s, _ in split_sentences_with_flags(text)]
 
-        bucket = 30 if capped_target <= 18 else 40 if capped_target <= 30 else 50
-        ranked, term_map = build_term_map_and_ranked_candidates(text, bucket)
-
-        cached = {
-            "sentences": sentences,
-            "ranked": ranked,
-            "term_map": term_map,
-            "bucket": bucket,
-        }
-        _text_cache_set(th, cached)
-
-    sentences = cached["sentences"]
-    ranked = cached["ranked"]
-    term_map = cached["term_map"]
+    # IMPORTANT: build a larger candidate set than the target,
+    # so we actually have enough distinct answers to place.
+    ranked, term_map = build_term_map_and_ranked_candidates(text, max(120, capped_target * 3))
 
     if len(ranked) < 2:
         return None, None, {}, requested, capped_target, 0, term_map, sentences
 
-    pool_window = max(110, capped_target * 6)
+    # Wider pool window gives placement a better chance at high targets
+    pool_window = max(220, capped_target * 10)
     pool = ranked[:pool_window]
 
     sizes = _sizes_for_n(capped_target)
     tries_levels = _tries_levels_for_n(capped_target)
     base_seed = _seed_from_text_and_n(text, capped_target)
-    knobs = _crossword_knobs(capped_target)
 
     best = None
     best_score = None
 
+    # Multiple shuffles = noticeably higher placement success at 60–69
+    # while still bounded by TIME_BUDGET
+    shuffle_attempts = 2 if capped_target <= 42 else 3
+
     for size in sizes:
-        rng = random.Random(base_seed ^ (size * 131))
-        pool_shuf = pool[:]
-        rng.shuffle(pool_shuf)
-
-        pairs = [(a, "") for a in pool_shuf[:capped_target]]
-
-        for tries in tries_levels:
+        for sh in range(shuffle_attempts):
             if time.perf_counter() - t0 > TIME_BUDGET and best is not None:
                 break
 
-            grid, placed = generate_crossword(
-                pairs,
-                size=size,
-                max_words=capped_target,
-                tries=tries,
-                seed=base_seed ^ (tries * 911),
-                **knobs,
-            )
-            if not placed:
-                continue
+            rng = random.Random(base_seed ^ (size * 131) ^ (sh * 911))
+            pool_shuf = pool[:]
+            rng.shuffle(pool_shuf)
 
-            grid2, roff, coff = crop_grid_to_square(grid, pad=0)
-            placed2 = _shift_placed_inplace(placed, roff, coff)
+            # Use the first N as our requested set for this attempt
+            pairs = [(a, "") for a in pool_shuf[:capped_target]]
 
-            if not is_single_component(grid2):
-                continue
+            for tries in tries_levels:
+                if time.perf_counter() - t0 > TIME_BUDGET and best is not None:
+                    break
 
-            inter = count_intersections(grid2)
-            fill = filled_count(grid2)
-            side = len(grid2)
-            score = (len(placed2), inter, fill, -side)
+                grid, placed = generate_crossword(pairs, size=size, max_words=capped_target, tries=tries)
+                if not placed:
+                    continue
 
-            if best is None or score > best_score:
-                best = (grid2, placed2)
-                best_score = score
+                grid2, roff, coff = crop_grid_to_square(grid, pad=0)
+                placed2 = _shift_placed_inplace(placed, roff, coff)
+
+                if not is_single_component(grid2):
+                    continue
+
+                inter = count_intersections(grid2)
+                fill = filled_count(grid2)
+                side = len(grid2)
+                score = (len(placed2), inter, fill, -side)
+
+                if best is None or score > best_score:
+                    best = (grid2, placed2)
+                    best_score = score
+
+            if time.perf_counter() - t0 > TIME_BUDGET and best is not None:
+                break
 
         if time.perf_counter() - t0 > TIME_BUDGET and best is not None:
             break
@@ -510,10 +516,19 @@ def force_generate_best_effort(text: str, target_n: int):
     grid_best, placed_best = best
 
     placed_answers = [p.answer for p in placed_best]
-    clue_map = build_ai_clue_map(sentences, term_map, placed_answers)
 
-    eligible_count = len(clue_map)
-    return grid_best, placed_best, clue_map, requested, capped_target, eligible_count, term_map, sentences
+    # Build answer meta for word count display
+    answer_meta: Dict[str, Dict[str, Any]] = {}
+    for a in placed_answers:
+        answer_meta[a] = {
+            "n_words": _word_count_for_answer(a, term_map),
+            "term": (term_map.get(a) or a),
+        }
+
+    clue_bundle = build_ai_clue_bundle(sentences, term_map, answer_meta, placed_answers)
+    eligible_count = len(clue_bundle)
+
+    return grid_best, placed_best, clue_bundle, requested, capped_target, eligible_count, term_map, sentences
 
 
 # -----------------------------
@@ -527,12 +542,12 @@ def health():
 
 @app.post("/generate")
 def generate(inp: GenerateIn) -> Dict[str, Any]:
-    ck = _resp_cache_key(inp.text or "", int(inp.n_terms))
-    cached = _resp_cache_get(ck)
+    ck = _cache_key(inp.text or "", int(inp.n_terms))
+    cached = _cache_get(ck)
     if cached is not None:
         return cached
 
-    grid, placed, clue_map, requested, used_target, eligible_count, term_map, sentences = force_generate_best_effort(
+    grid, placed, clue_bundle, requested, used_target, eligible_count, term_map, sentences = force_generate_best_effort(
         inp.text, inp.n_terms
     )
 
@@ -547,7 +562,7 @@ def generate(inp: GenerateIn) -> Dict[str, Any]:
             "used_target": int(used_target),
             "eligible_count": int(eligible_count),
         }
-        _resp_cache_set(ck, resp)
+        _cache_set(ck, resp)
         return resp
 
     nums = compute_numbers(grid)
@@ -560,10 +575,16 @@ def generate(inp: GenerateIn) -> Dict[str, Any]:
     for idx, p in enumerate(placed):
         num = mp.get((p.row, p.col), 0) or (900 + idx)
 
-        clue = clue_map.get(p.answer, "")
+        bundle = clue_bundle.get(p.answer) or {}
+        clue = (bundle.get("clue") or "").strip()
+        clue_type = (bundle.get("type") or "").strip()
+        n_words = int(bundle.get("n_words") or _word_count_for_answer(p.answer, term_map))
+
         if not clue:
             term = (term_map.get(p.answer) or p.answer).strip()
-            clue = _fallback_clue_from_term(term)
+            clue, clue_type = _fallback_clue(term)
+
+        clue = _format_clue_with_meta(clue, clue_type, n_words)
 
         if p.direction == "ACROSS":
             across.append([num, clue, p.answer])
@@ -583,5 +604,5 @@ def generate(inp: GenerateIn) -> Dict[str, Any]:
         "used_target": int(used_target),
         "eligible_count": int(eligible_count),
     }
-    _resp_cache_set(ck, resp)
+    _cache_set(ck, resp)
     return resp
