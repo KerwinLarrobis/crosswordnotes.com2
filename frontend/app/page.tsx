@@ -369,28 +369,35 @@ export default function Page() {
           }
         }
 
-        /* ---- AD ROW (does not affect clue layout) ---- */
-        .adRow {
+        /* ---- BOTTOM ALIGN ROW (Tips left + Ad right) ---- */
+        .bottomRow {
           display: grid;
           grid-template-columns: 480px 1fr 390px;
           gap: 18px;
-          align-items: start;
-          margin-top: 18px;
+          align-items: end; /* ✅ line up bottoms */
+          margin-top: 14px;
           margin-bottom: 6px;
         }
         @media (max-width: 1100px) {
-          .adRow {
+          .bottomRow {
             grid-template-columns: 1fr;
+            align-items: start;
           }
         }
-        .adSlot {
+
+        .bottomTips {
+          grid-column: 1;
+        }
+        .bottomAd {
           grid-column: 2 / span 2; /* under crossword + clues */
         }
         @media (max-width: 1100px) {
-          .adSlot {
+          .bottomTips,
+          .bottomAd {
             grid-column: auto;
           }
         }
+
         .adBox {
           width: 100%;
           max-width: 100%;
@@ -442,7 +449,9 @@ export default function Page() {
                 max={69}
                 step={1}
                 value={nTerms}
-                onChange={(e) => setNTerms(clampInt(parseInt(e.target.value, 10), 2, 69))}
+                onChange={(e) =>
+                  setNTerms(clampInt(parseInt(e.target.value, 10), 2, 69))
+                }
               />
             </div>
 
@@ -469,27 +478,6 @@ export default function Page() {
           </div>
 
           <div style={{ height: 10 }} />
-
-          <div className="small">
-            <b>Tips for better crosswords:</b>
-            <ul>
-              <li>
-                <b>Paste more text</b> (a few paragraphs is ideal).
-              </li>
-              <li>
-                <b>Use definition-style notes</b>: “Cache: a small, fast memory…”
-              </li>
-              <li>
-                <b>Include context</b> (examples, explanations, comparisons).
-              </li>
-              <li>
-                <b>Choose a realistic answer count</b>: the app may cap if impossible.
-              </li>
-              <li>
-                <b>Want denser puzzles?</b> 15–30 answers with medium-length notes works best.
-              </li>
-            </ul>
-          </div>
         </div>
 
         {/* PUZZLE COLUMN */}
@@ -571,17 +559,39 @@ export default function Page() {
         </div>
       </div>
 
-      {/* ✅ AD UNDER BOTH crossword + clues (does NOT affect clues layout) */}
-      <div className="adRow">
-        <div /> {/* empty notes column spacer */}
-        <div className="adSlot">
+      {/* ✅ Tips (left) aligned with Ad (right) */}
+      <div className="bottomRow">
+        <div className="bottomTips">
+          <div className="small">
+            <b>Tips for better crosswords:</b>
+            <ul>
+              <li>
+                <b>Paste more text</b> (a few paragraphs is ideal).
+              </li>
+              <li>
+                <b>Use definition-style notes</b>: “Cache: a small, fast memory…”
+              </li>
+              <li>
+                <b>Include context</b> (examples, explanations, comparisons).
+              </li>
+              <li>
+                <b>Choose a realistic answer count</b>: the app may cap if impossible.
+              </li>
+              <li>
+                <b>Want denser puzzles?</b> 15–30 answers with medium-length notes works best.
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div className="bottomAd">
           <div className="adBox">Advertisement</div>
         </div>
       </div>
 
       <div className="hr" />
 
-      {/* How to Play (as-is from your last approved version) */}
+      {/* How to Play (unchanged) */}
       <h2 style={{ margin: "10px 0 6px 0", fontWeight: 900 }}>How to Play</h2>
       <div className="small">
         <b>Goal:</b> Fill the grid using the Across and Down clues.
@@ -618,7 +628,6 @@ export default function Page() {
         <div style={{ fontWeight: 900 }}>Notes to Crossword Generator</div>
         <div>Turning study notes into interactive puzzles.</div>
 
-        {/* ✅ Add links so users can actually find the policy pages */}
         <div style={{ height: 10 }} />
         <div className="footerLinks">
           <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a>
@@ -680,7 +689,10 @@ function CrosswordGrid({
     return clampInt(raw, minCell, maxCell);
   }, [availableW, C]);
 
-  const storageKey = useMemo(() => `cw_entries_${keyFromGrid(grid)}_${instance}`, [grid, instance]);
+  const storageKey = useMemo(
+    () => `cw_entries_${keyFromGrid(grid)}_${instance}`,
+    [grid, instance]
+  );
   const [entries, setEntries] = useState<Record<string, string>>({});
 
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -875,10 +887,8 @@ function CrosswordGrid({
 
                         if (e.key === "Backspace") {
                           e.preventDefault();
-
                           const next = { ...entries, [key]: "" };
                           save(next);
-
                           requestAnimationFrame(() => focusPrevFrom(r, c));
                         }
                       }}
