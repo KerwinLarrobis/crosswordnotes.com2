@@ -910,3 +910,13 @@ a:hover {
 .footerLinks a:hover {
   opacity: 0.85;
 }
+
+.cornerGif {
+  position: fixed;
+  bottom: 10px;
+  right: 10px;
+  width: 80px;
+  height: auto;
+  z-index: 999;
+  pointer-events: none;
+}

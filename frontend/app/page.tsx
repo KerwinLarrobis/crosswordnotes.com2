@@ -482,12 +482,12 @@ export default function Page() {
           An independently developed software project by a Computer Science student at the University
           of Florida.
         </div>
+      </div>
         <img
           src="/cockroach-dancing.gif"
           alt="decoration"
           className="cornerGif"
         />
-      </div>
     </div>
   );
 }
