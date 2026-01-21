@@ -1,35 +1,24 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Script from "next/script";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
-
 export const metadata: Metadata = {
   title: "Crossword Notes",
-  description: "Turn notes into a crossword.",
+  description: "Turn notes into a crossword",
   icons: {
     icon: "/favicon.ico",
   },
   openGraph: {
     title: "Crossword Notes",
-    description: "Turn notes into a crossword.",
+    description: "Turn notes into a crossword",
     url: "https://crosswordnotes.com",
-    siteName: "Crossword Notes",
+    siteName: "CrosswordNotes",
     type: "website",
   },
   twitter: {
     card: "summary",
     title: "Crossword Notes",
-    description: "Turn notes into a crossword.",
+    description: "Turn notes into a crossword",
   },
 };
 
@@ -50,11 +39,7 @@ export default function RootLayout({
         />
       </head>
 
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
-        {children}
-      </body>
+      <body className="geoBody">{children}</body>
     </html>
   );
 }

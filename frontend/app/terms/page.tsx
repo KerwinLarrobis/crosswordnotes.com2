@@ -1,34 +1,60 @@
 export default function TermsPage() {
   return (
-    <main style={{ maxWidth: 900, margin: "40px auto", padding: "20px" }}>
-      <h1>Terms of Service</h1>
+    <div className="page">
+      <div className="topBar">
+        <div className="topBarLeft">
+          <span className="badgeNEW">NEW!</span>
+          <span style={{ fontFamily: `"Courier New", Courier, monospace`, fontWeight: 900 }}>
+            Terms Zone
+          </span>
+        </div>
+        <div className="topBarLinks">
+          <a href="/">Home</a> <span>|</span> <a href="/privacy">Privacy</a>
+        </div>
+      </div>
 
-      <p>
-        Crossword Notes is a free educational tool designed to generate crossword
-        puzzles from user-provided notes.
-      </p>
+      <div className="legalWrap">
+        <div className="win">
+          <div className="winTitle">
+            <div>TERMS OF SERVICE</div>
+            <div className="winTitleRight">read the fine print</div>
+          </div>
+          <div className="winBody">
+            <h1 className="legalTitle">Terms of Service</h1>
 
-      <p>
-        Users are responsible for the content they submit. This website is not
-        responsible for inaccuracies in generated puzzles or clues.
-      </p>
+            <p className="legalP">
+              Crossword Notes is a free educational tool designed to generate crossword
+              puzzles from user-provided notes.
+            </p>
 
-      <p>
-        This service is provided "as is" without warranties of any kind.
-      </p>
+            <p className="legalP">
+              Users are responsible for the content they submit. This website is not
+              responsible for inaccuracies in generated puzzles or clues.
+            </p>
 
-      <p>
-        By using this site, you agree not to misuse the service or attempt to
-        disrupt its operation.
-      </p>
+            <p className="legalP">
+              This service is provided "as is" without warranties of any kind.
+            </p>
 
-      <p>
-        These terms may be updated at any time without notice.
-      </p>
+            <p className="legalP">
+              By using this site, you agree not to misuse the service or attempt to
+              disrupt its operation.
+            </p>
 
-      <p>
-        Contact: kerwinjrlarrobis@gmail.com
-      </p>
-    </main>
+            <p className="legalP">
+              These terms may be updated at any time without notice.
+            </p>
+
+            <p className="legalP">Contact: kerwinjrlarrobis@gmail.com</p>
+
+            <div className="sparkLine" />
+
+            <div className="footerLinks" style={{ fontFamily: `"Courier New", Courier, monospace`, fontWeight: 900 }}>
+              <a href="/">← Back to Homepage</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
