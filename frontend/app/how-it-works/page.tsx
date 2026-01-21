@@ -8,14 +8,20 @@ export default function HowItWorksPage() {
   return (
     <main style={styles.page}>
       <div className="topBar">
+        <div className="topBarLeft">
+          <span className="badgeNEW">NEW!</span>
+          <span style={{ fontFamily: `"Courier New", Courier, monospace`, fontWeight: 900 }}>
+            Privacy Zone
+          </span>
+        </div>
         <div className="topBarLinks">
-            <a href="/">Home</a>
-            <span>|</span>
-            <a href="/privacy">Privacy</a>
-            <span>|</span>
-            <a href="/terms">Terms</a>
-            <span>|</span>
-            <a href="/how-it-works">How It Works</a>
+          <a href="/">Home</a>
+          <span>|</span>
+          <a href="/privacy">Privacy</a>
+          <span>|</span>
+          <a href="/terms">Terms</a>
+          <span>|</span>
+          <a href="/how-it-works">How It Works</a>
         </div>
         </div>  
       <div style={styles.container}>
