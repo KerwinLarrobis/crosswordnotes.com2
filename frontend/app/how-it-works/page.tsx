@@ -113,12 +113,12 @@ const styles = {
     background: "#efe6c7", // keep neutral/retro beige without touching global CSS
     color: "#111",
     fontFamily: `"Times New Roman", Georgia, serif`,
-    padding: "24px 14px",
+    padding: "8px 14px",
   },
   container: {
     maxWidth: 980,
     margin: "0 auto",
-    marginTop: 18,
+    marginTop: 2,
     border: "2px solid #111",
     background: "#fffdf2",
     boxShadow: "4px 4px 0 #111",
