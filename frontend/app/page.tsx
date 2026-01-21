@@ -482,6 +482,11 @@ export default function Page() {
           An independently developed software project by a Computer Science student at the University
           of Florida.
         </div>
+        <img
+          src="/your-gif-name.gif"
+          alt="decoration"
+          className="cornerGif"
+        />
       </div>
     </div>
   );
