@@ -483,7 +483,7 @@ export default function Page() {
           of Florida.
         </div>
         <img
-          src="/your-gif-name.gif"
+          src="/cockroach-dancing.gif"
           alt="decoration"
           className="cornerGif"
         />
