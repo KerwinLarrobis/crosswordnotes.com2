@@ -167,9 +167,7 @@ export default function Page() {
           <span>|</span>
           <a href="/terms">Terms</a>
           <span>|</span>
-          <a href="https://github.com/KerwinLarrobis" target="_blank" rel="noreferrer">
-            GitHub
-          </a>
+          <a href="/how-it-works">How It Works</a>
         </div>
       </div>
 
