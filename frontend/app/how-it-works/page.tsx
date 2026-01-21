@@ -11,7 +11,7 @@ export default function HowItWorksPage() {
         <div className="topBarLeft">
           <span className="badgeNEW">NEW!</span>
           <span style={{ fontFamily: `"Courier New", Courier, monospace`, fontWeight: 900 }}>
-            Privacy Zone
+            How It Works Zone
           </span>
         </div>
         <div className="topBarLinks">
