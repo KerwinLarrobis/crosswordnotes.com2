@@ -118,6 +118,7 @@ const styles = {
   container: {
     maxWidth: 980,
     margin: "0 auto",
+    marginTop: 18,
     border: "2px solid #111",
     background: "#fffdf2",
     boxShadow: "4px 4px 0 #111",
