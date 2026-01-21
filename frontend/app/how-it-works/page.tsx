@@ -7,6 +7,17 @@ export const metadata = {
 export default function HowItWorksPage() {
   return (
     <main style={styles.page}>
+      <div className="topBar">
+        <div className="topBarLinks">
+            <a href="/">Home</a>
+            <span>|</span>
+            <a href="/privacy">Privacy</a>
+            <span>|</span>
+            <a href="/terms">Terms</a>
+            <span>|</span>
+            <a href="/how-it-works">How It Works</a>
+        </div>
+        </div>  
       <div style={styles.container}>
         <header style={styles.header}>
           <h1 style={styles.h1}>How Crossword Notes Works</h1>
