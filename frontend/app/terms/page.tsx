@@ -9,7 +9,13 @@ export default function TermsPage() {
           </span>
         </div>
         <div className="topBarLinks">
-          <a href="/">Home</a> <span>|</span> <a href="/privacy">Privacy</a>
+          <a href="/">Home</a>
+          <span>|</span>
+          <a href="/privacy">Privacy</a>
+          <span>|</span>
+          <a href="/terms">Terms</a>
+          <span>|</span>
+          <a href="/how-it-works">How It Works</a>
         </div>
       </div>
 
