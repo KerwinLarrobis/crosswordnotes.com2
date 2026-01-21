@@ -157,7 +157,7 @@ export default function Page() {
         <div className="topBarLeft">
           <span className="badgeNEW">NEW!</span>
           <span className="topBarTextStrong">Crossword Notes</span>
-          <span className="topBarTextSoft">Turn study notes into interactive crossword puzzles.</span>
+          <span className="topBarTextSoft">    Turn study notes into interactive crossword puzzles.</span>
         </div>
 
         <div className="topBarLinks">
