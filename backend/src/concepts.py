@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
@@ -16,33 +17,123 @@ class Concept:
     score: float
 
 
+# YAKE object creation is non-trivial; reuse it across requests.
+# This is a big speed win under load and does not change determinism.
+_YAKE_EXTRACTOR = yake.KeywordExtractor(
+    lan="en",
+    n=3,               # up to trigrams
+    dedupLim=0.85,
+    dedupFunc="seqm",
+    windowsSize=2,
+    top=180,           # default; overridden per-call via slicing anyway
+    features=None,
+)
+
+# Caches to avoid recomputing YAKE + ranking for repeated requests.
+# Keyed by content hash + parameters (safe, deterministic).
+_YAKE_CACHE: Dict[str, List[Concept]] = {}
+
+
+def _sha1(s: str) -> str:
+    return hashlib.sha1((s or "").encode("utf-8", errors="ignore")).hexdigest()
+
+
+def _normalize_ws(s: str) -> str:
+    return re.sub(r"\s+", " ", (s or "").strip())
+
+
+def _looks_like_formula_line(s: str) -> bool:
+    return bool(re.search(r"=|∑|sigma|kg|m/s", s, re.IGNORECASE))
+
+
+def _extract_header_phrases(text: str) -> List[str]:
+    lines = [ln.strip() for ln in (text or "").splitlines()]
+    out: List[str] = []
+    for ln in lines:
+        if len(ln) < 6:
+            continue
+        if ":" in ln and len(ln) <= 120:
+            out.append(ln)
+        if re.search(r"\".+?\"", ln) and len(ln) <= 180:
+            out.append(ln)
+        # bullet-ish lines often contain key terms
+        if re.match(r"^(\-|\*|•|\d+\.|\w+:\s)", ln) and len(ln) <= 240:
+            out.append(ln)
+    return out
+
+
+def _condense_for_keywords(text: str, *, max_chars: int = 22000) -> str:
+    """
+    Large pasted chapters make YAKE the bottleneck.
+    We keep full text for determinism elsewhere, but for keywording we can safely
+    condense to a representative subset deterministically.
+
+    Design:
+    - Always include header/bullet lines (high information density)
+    - Always include the beginning + end (often summary / definitions)
+    - Sample evenly across the middle by taking every Nth line
+
+    This reduces YAKE runtime dramatically on long inputs while keeping quality.
+    """
+    t = (text or "").strip()
+    if len(t) <= max_chars:
+        return t
+
+    lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
+    if not lines:
+        return t[:max_chars]
+
+    heads = _extract_header_phrases(t)
+    head_block = "\n".join(heads[:220])
+
+    # Always keep some beginning and end context
+    head = t[:8000]
+    tail = t[-6000:]
+
+    # Evenly sample middle lines
+    if lines:
+        step = max(1, len(lines) // 220)  # deterministic
+        sampled = lines[::step]
+    else:
+        sampled = []
+
+    mid_block = "\n".join(sampled[:260])
+
+    condensed = "\n\n".join([head_block, head, mid_block, tail])
+    condensed = condensed[:max_chars]
+    return condensed
+
+
 def extract_concepts(text: str, top_k: int = 180) -> List[Concept]:
     """
-    Fast keyword extraction via YAKE.
+    Keyword extraction via YAKE.
     Returns list of Concept(term, score). Lower YAKE score usually means more important.
+
+    Speed notes:
+    - Reuses a module-level YAKE extractor instead of re-initializing each request
+    - Condenses extremely large inputs for keywording (full text still used elsewhere)
+    - Caches results by (condensed_text_hash, top_k)
     """
     text = (text or "").strip()
     if not text:
         return []
 
-    # YAKE config tuned for speed + reasonable quality
-    kw_extractor = yake.KeywordExtractor(
-        lan="en",
-        n=3,               # up to trigrams
-        dedupLim=0.85,
-        dedupFunc="seqm",
-        windowsSize=2,
-        top=max(20, int(top_k)),
-        features=None
-    )
+    k = max(20, int(top_k))
+    condensed = _condense_for_keywords(text, max_chars=22000)
+    ck = f"{_sha1(condensed)}:{k}"
+    cached = _YAKE_CACHE.get(ck)
+    if cached is not None:
+        return cached
 
-    raw = kw_extractor.extract_keywords(text)
+    raw = _YAKE_EXTRACTOR.extract_keywords(condensed)
     out: List[Concept] = []
-    for term, score in raw:
+    for term, score in raw[:k]:
         t = (term or "").strip()
         if not t:
             continue
         out.append(Concept(term=t, score=float(score)))
+
+    _YAKE_CACHE[ck] = out
     return out
 
 
@@ -73,30 +164,12 @@ _BANNED_INCIDENTAL = {
 MIN_LEN = 3
 MAX_LEN = 15
 
+# Cache ranked candidates because this is the hottest path on large inputs.
+_CAND_CACHE: Dict[str, Tuple[List[str], Dict[str, str]]] = {}
+
 
 def _clean_token(tok: str) -> str:
     return re.sub(r"[^A-Za-z]", "", tok or "").upper()
-
-
-def _normalize_ws(s: str) -> str:
-    return re.sub(r"\s+", " ", (s or "").strip())
-
-
-def _looks_like_formula_line(s: str) -> bool:
-    return bool(re.search(r"=|∑|sigma|kg|m/s", s, re.IGNORECASE))
-
-
-def _extract_header_phrases(text: str) -> List[str]:
-    lines = [ln.strip() for ln in (text or "").splitlines()]
-    out: List[str] = []
-    for ln in lines:
-        if len(ln) < 6:
-            continue
-        if ":" in ln and len(ln) <= 120:
-            out.append(ln)
-        if re.search(r"\".+?\"", ln) and len(ln) <= 180:
-            out.append(ln)
-    return out
 
 
 def _join_multiword_if_proper(orig_tokens: List[str]) -> str:
@@ -155,9 +228,20 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
     Returns:
       ranked_answers: list[str] (best to worst)
       term_map: dict[ANSWER] -> original phrase/surface form to use as evidence seed / word-count hint
+
+    Speed:
+    - Caches output by (text_hash, target_n_bucket)
+    - Uses condensed keywording for YAKE under the hood
     """
     text = (text or "")
-    # quick sentence-ish split for frequency
+    # Bucket target_n so cache hits even if slider changes by 1.
+    bucket = int(max(2, target_n) // 4) * 4
+    ck = f"{_sha1(text)}:{bucket}"
+    cached = _CAND_CACHE.get(ck)
+    if cached is not None:
+        ranked0, term_map0 = cached
+        return ranked0[: max(120, target_n * 6)], term_map0
+
     parts = re.split(r"(?<=[.!?])\s+|\n+", text)
     freq: Dict[str, int] = {}
 
@@ -165,7 +249,6 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
         s = p.strip()
         if len(s) < 10:
             continue
-        # skip explicit question prompts
         if re.match(r"^\s*(question|q)\s*[:\-]", s, re.IGNORECASE):
             continue
         words = re.findall(r"[A-Za-z]{3,15}", s)
@@ -179,8 +262,9 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
 
     headers = _extract_header_phrases(text)
 
-    # YAKE concepts
-    concepts = extract_concepts(text, top_k=max(240, target_n * 5))
+    # YAKE concepts (bounded)
+    top_k = min(260, max(160, int(max(240, target_n * 5))))
+    concepts = extract_concepts(text, top_k=top_k)
 
     cand_score: Dict[str, float] = {}
     term_map: Dict[str, str] = {}
@@ -192,6 +276,7 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
             return
         if len(ans) < MIN_LEN or len(ans) > MAX_LEN:
             return
+
         ct = freq.get(ans, 0)
         score = base + ct * 1.6
 
@@ -227,9 +312,11 @@ def build_term_map_and_ranked_candidates(text: str, target_n: int) -> Tuple[List
         if ans:
             add_candidate(ans, phrase, base=3.0)
 
-    # Frequent terms
     for w, ct in sorted(freq.items(), key=lambda kv: (kv[1], len(kv[0])), reverse=True)[:1500]:
         add_candidate(w, w, base=1.2)
 
     ranked = sorted(cand_score.keys(), key=lambda a: cand_score[a], reverse=True)
-    return ranked[: max(120, target_n * 6)], term_map
+    ranked = ranked[: max(120, target_n * 6)]
+
+    _CAND_CACHE[ck] = (ranked, term_map)
+    return ranked, term_map

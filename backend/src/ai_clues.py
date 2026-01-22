@@ -4,13 +4,30 @@ import hashlib
 import json
 import os
 import re
-from typing import Dict, List, Tuple, Any
+from typing import Any, Dict, List, Tuple
 
 from openai import OpenAI
 
-# Create client using env var OPENAI_API_KEY
-_client = OpenAI(api_key=(os.getenv("OPENAI_API_KEY") or "").strip())
+# ------------------------------------------------------------
+# OpenAI configuration (PROD SAFE)
+# ------------------------------------------------------------
+_OPENAI_API_KEY = (os.getenv("OPENAI_API_KEY") or "").strip()
 _MODEL = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip() or "gpt-4o-mini"
+
+# Create client only when key is present (prevents noisy failures + fallback loops)
+_client = OpenAI(api_key=_OPENAI_API_KEY) if _OPENAI_API_KEY else None
+
+
+def get_openai_status() -> Dict[str, Any]:
+    """
+    Used by /health to report whether clue generation is actually able to call OpenAI.
+    """
+    return {
+        "openai_key_set": bool(_OPENAI_API_KEY),
+        "openai_model": _MODEL,
+        "openai_client_ready": _client is not None,
+    }
+
 
 # In-process cache (fast repeats)
 _CACHE: Dict[str, Dict[str, Dict[str, str]]] = {}
@@ -27,13 +44,9 @@ _GENERIC_BAD_PAT = re.compile(
 )
 
 # If clue is basically copied from evidence, reject it
-_COPYLIKE_BAD_PAT = re.compile(
-    r"^\s*(to|in order to|so that)\b", re.IGNORECASE
-)
+_COPYLIKE_BAD_PAT = re.compile(r"^\s*(to|in order to|so that)\b", re.IGNORECASE)
 
-_STOP_HINT_WORDS = {
-    "notes", "note", "text", "passage", "evidence", "material", "reading"
-}
+_STOP_HINT_WORDS = {"notes", "note", "text", "passage", "evidence", "material", "reading"}
 
 
 def _norm_ws(s: str) -> str:
@@ -47,6 +60,10 @@ def _hash_key(payload: Any) -> str:
 def _answer_tokens_from_phrase(phrase: str) -> List[str]:
     toks = re.findall(r"[A-Za-z0-9]+", phrase or "")
     return [t.lower() for t in toks if t]
+
+
+def _clue_key(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (s or "").lower()).strip()
 
 
 def _leaks_answer(clue: str, answer: str, phrase: str) -> bool:
@@ -77,7 +94,7 @@ def _leaks_answer(clue: str, answer: str, phrase: str) -> bool:
 def _looks_copied_from_evidence(clue: str, evidence: str) -> bool:
     """
     Reject clues that are basically verbatim evidence (or huge chunks of it).
-    This is what causes your "same long sentence" failure mode.
+    This is what causes the "same long sentence" failure mode.
     """
     c = _norm_ws(clue).lower()
     e = _norm_ws(evidence).lower()
@@ -88,7 +105,6 @@ def _looks_copied_from_evidence(clue: str, evidence: str) -> bool:
     if len(c) >= 40 and c in e:
         return True
 
-    # If clue starts like a raw sentence fragment + shares big overlap, reject.
     # Quick n-gram overlap proxy (no heavy libs).
     def grams(s: str, n: int = 4) -> set:
         s2 = re.sub(r"[^a-z0-9 ]+", " ", s)
@@ -147,10 +163,6 @@ def _split_sentences(sentences: List[str]) -> List[str]:
     return out
 
 
-def _clue_key(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", (s or "").lower()).strip()
-
-
 def _stable_idx(answer: str, mod: int) -> int:
     """
     Deterministic spread so failures don't collapse to sentence 0 for all answers.
@@ -161,32 +173,82 @@ def _stable_idx(answer: str, mod: int) -> int:
     return int(h[:8], 16) % mod
 
 
-def _best_sentence_indices(sentences: List[str], phrase: str, answer: str, k: int = 3) -> List[int]:
+def _select_sentence_pool(sentences: List[str], max_pool: int = 850) -> List[int]:
     """
-    Score sentences that contain tokens from the original phrase.
+    SPEED: On huge inputs, scoring every sentence per answer is expensive.
+    We deterministically choose a high-signal subset for scoring, while still
+    building evidence windows from the full sentence list.
+
+    Returns list of sentence indices (sorted).
+    """
+    n = len(sentences)
+    if n <= max_pool:
+        return list(range(n))
+
+    keep: List[int] = []
+
+    bullet_re = re.compile(r"^\s*(\-|\*|•|\d+\.)\s+")
+    for i, s in enumerate(sentences):
+        if len(s) > 420:
+            continue
+        if bullet_re.search(s):
+            keep.append(i)
+            continue
+        if ":" in s and len(s) <= 240:
+            keep.append(i)
+            continue
+        if re.search(r"\".+?\"", s) and len(s) <= 320:
+            keep.append(i)
+            continue
+        if re.search(r"\b(is|means|refers to|defined as|called)\b", s, re.IGNORECASE):
+            keep.append(i)
+            continue
+
+    keep = sorted(set(keep))
+    if len(keep) >= max_pool:
+        return keep[:max_pool]
+
+    remaining = [i for i in range(n) if i not in set(keep)]
+    need = max_pool - len(keep)
+    if remaining and need > 0:
+        step = max(1, len(remaining) // need)
+        sampled = remaining[::step][:need]
+        keep.extend(sampled)
+
+    return sorted(set(keep))[:max_pool]
+
+
+def _best_sentence_indices(
+    sentences: List[str],
+    phrase: str,
+    answer: str,
+    k: int = 3,
+    candidate_indices: List[int] | None = None,
+) -> List[int]:
+    """
+    Score candidate sentences that contain tokens from the original phrase.
     If nothing matches, return deterministic indices spread across the document.
     """
     toks = set(_answer_tokens_from_phrase(phrase))
     a = re.sub(r"[^a-z]", "", (answer or "").lower())
 
     scored: List[Tuple[float, int]] = []
-    for i, s in enumerate(sentences):
+    cand = candidate_indices if candidate_indices is not None else list(range(len(sentences)))
+
+    for i in cand:
+        s = sentences[i]
         ls = s.lower()
         score = 0.0
 
-        # phrase token hits
         hit = sum(1 for t in toks if t and t in ls)
         score += hit * 2.2
 
-        # exact joined answer hit (rare)
         if a and a in re.sub(r"[^a-z]", "", ls):
             score += 2.0
 
-        # definitional patterns boost
         if re.search(r"\b(is|means|refers to|defined as|called)\b", s, re.IGNORECASE):
             score += 1.3
 
-        # length sweet spot
         L = len(s)
         if 40 <= L <= 220:
             score += 0.6
@@ -199,13 +261,10 @@ def _best_sentence_indices(sentences: List[str], phrase: str, answer: str, k: in
     scored.sort(reverse=True)
     idxs = [i for _, i in scored[:k]]
 
-    # HARD FIX: if nothing matched, do NOT default to 0 for everyone.
     if not idxs and sentences:
         base = _stable_idx(answer, len(sentences))
-        # spread a bit around base for window diversity
-        cand = [base, base - 2, base + 2, base - 5, base + 5]
-        idxs = [i for i in cand if 0 <= i < len(sentences)]
-        # ensure at least one
+        cand2 = [base, base - 2, base + 2, base - 5, base + 5]
+        idxs = [i for i in cand2 if 0 <= i < len(sentences)]
         if not idxs:
             idxs = [0]
 
@@ -213,9 +272,6 @@ def _best_sentence_indices(sentences: List[str], phrase: str, answer: str, k: in
 
 
 def _evidence_window(sentences: List[str], idx: int) -> str:
-    """
-    1 sentence before + chosen + 1 after (where available).
-    """
     parts = []
     for j in (idx - 1, idx, idx + 1):
         if 0 <= j < len(sentences):
@@ -225,28 +281,20 @@ def _evidence_window(sentences: List[str], idx: int) -> str:
 
 
 def _deterministic_fallback(phrase: str, evidence: str) -> str:
-    """
-    Grounded fallback that NEVER uses the answer:
-    - remove phrase tokens
-    - extract definitional tail or use keywords
-    """
     ev = _norm_ws(evidence)
 
-    # remove phrase tokens so we don't leak
     for t in sorted(set(_answer_tokens_from_phrase(phrase)), key=len, reverse=True):
         if len(t) >= 4:
             ev = re.sub(r"\b" + re.escape(t) + r"\b", "", ev, flags=re.IGNORECASE)
 
     ev = _norm_ws(ev)
 
-    # definitional tail
     m = re.search(r"\b(is|means|refers to|defined as|called)\b\s+([^.;:]{18,180})", ev, re.IGNORECASE)
     if m:
         tail = _norm_ws(m.group(2)).strip(" .,:;")
         if len(tail) >= 18:
             return f"{tail}."
 
-    # keyword-ish fallback (still specific, not generic)
     words = [
         w for w in re.findall(r"[A-Za-z]{4,}", ev)
         if w.lower() not in {"this", "that", "with", "from", "then", "when", "where", "which"}
@@ -301,6 +349,8 @@ Return ONLY valid JSON:
 
 
 def _call_openai(payload: dict, system: str, temperature: float) -> str:
+    if _client is None:
+        return ""
     try:
         resp = _client.chat.completions.create(
             model=_MODEL,
@@ -332,18 +382,20 @@ def build_ai_clue_map(sentences: List[str], term_map: Dict[str, str], answers: L
     """
     Returns: {ANSWER: {"clue": "..."}}
 
-    Key guarantees:
-    - Always produces an entry for every answer (via fallback)
-    - Prevents batch-wide repetition by:
-        * non-collapsing evidence fallback (per-answer deterministic sentence)
-        * duplicate detection + targeted repair
-    - Does NOT append "(N words)" here (main.py owns that logic)
+    Guarantees:
+    - Always returns a clue for every answer (fallback)
+    - Prevents repetition (duplicate detection + repair + deterministic final fallback)
+
+    Speed:
+    - On very large documents, uses a deterministic sentence pool for scoring
+      instead of scanning every sentence for every answer.
     """
     sents = _split_sentences(sentences or [])
     if not sents:
         sents = [""]
 
-    # Build per-answer evidence items
+    cand_idx = _select_sentence_pool(sents, max_pool=850)
+
     items = []
     for ans in answers:
         a = (ans or "").strip().upper()
@@ -351,20 +403,17 @@ def build_ai_clue_map(sentences: List[str], term_map: Dict[str, str], answers: L
             continue
         phrase = (term_map.get(a) or a).strip()
 
-        idxs = _best_sentence_indices(sents, phrase=phrase, answer=a, k=3)
-
+        idxs = _best_sentence_indices(sents, phrase=phrase, answer=a, k=3, candidate_indices=cand_idx)
         if not idxs:
             idxs = [0]
 
-        # Merge top windows for better grounding, but keep bounded
         ev_parts = []
-        for j, idx in enumerate(idxs[:2]):
+        for idx in idxs[:2]:
             ev_parts.append(_evidence_window(sents, idx))
         evidence = _norm_ws(" ".join(ev_parts))[:760]
 
         items.append({"answer": a, "phrase": phrase, "evidence": evidence})
 
-    # Batch for speed
     batch_size = 10
     batches = [items[i : i + batch_size] for i in range(0, len(items), batch_size)]
 
@@ -372,12 +421,10 @@ def build_ai_clue_map(sentences: List[str], term_map: Dict[str, str], answers: L
     used_keys: set = set()
 
     for batch in batches:
-        payload = {
-            "items": [{"answer": it["answer"], "evidence": it["evidence"]} for it in batch]
-        }
+        payload = {"items": [{"answer": it["answer"], "evidence": it["evidence"]} for it in batch]}
         ck = _hash_key(payload)
+
         if ck in _CACHE:
-            # Still enforce uniqueness even on cached data
             cached = _CACHE[ck]
             for a, obj in cached.items():
                 clue = _norm_ws(obj.get("clue", ""))
@@ -392,7 +439,6 @@ def build_ai_clue_map(sentences: List[str], term_map: Dict[str, str], answers: L
 
         by_answer = {it["answer"]: it for it in batch}
 
-        # Map returned clues
         first_pass: Dict[str, str] = {}
         for it in batch:
             a = it["answer"]
@@ -405,7 +451,6 @@ def build_ai_clue_map(sentences: List[str], term_map: Dict[str, str], answers: L
                 clue = ""
             first_pass[a] = clue
 
-        # Validate + collect bad/duplicate
         batch_out: Dict[str, Dict[str, str]] = {}
         bad: List[Dict[str, str]] = []
 
@@ -418,27 +463,22 @@ def build_ai_clue_map(sentences: List[str], term_map: Dict[str, str], answers: L
             if _is_bad_clue(clue, answer=a, phrase=phrase, evidence=evidence, used_keys=used_keys):
                 bad.append({"answer": a, "evidence": evidence})
             else:
-                k = _clue_key(clue)
-                used_keys.add(k)
+                used_keys.add(_clue_key(clue))
                 batch_out[a] = {"clue": clue}
 
-        # Repair pass
         if bad:
-            avoid = []
-            # Provide a few already-used clue strings to force diversity
-            # (kept short to reduce tokens)
-            # We avoid sending ALL used clues; just a representative slice.
-            # Deterministic slice: take first 8 keys as strings isn't possible; we use actual text from batch_out.
-            for a2, obj in list(batch_out.items())[:8]:
-                avoid.append(obj["clue"])
+            avoid = [obj["clue"] for _, obj in list(batch_out.items())[:8] if obj.get("clue")]
 
-            repair_payload = {"items": bad}
+            repair_payload: Dict[str, Any] = {"items": bad}
             if avoid:
                 repair_payload["avoid_clues"] = avoid
 
             raw2 = _call_openai(repair_payload, system=_REPAIR_SYSTEM, temperature=0.35)
             rows2 = _parse_json_list(raw2)
-            rows2_by_a = {str(r.get("answer") or "").strip().upper(): _norm_ws(str(r.get("clue") or "")) for r in rows2}
+            rows2_by_a = {
+                str(r.get("answer") or "").strip().upper(): _norm_ws(str(r.get("clue") or ""))
+                for r in rows2
+            }
 
             for b in bad:
                 a = b["answer"]
@@ -448,14 +488,11 @@ def build_ai_clue_map(sentences: List[str], term_map: Dict[str, str], answers: L
                 if clue2 == "UNSUPPORTED":
                     clue2 = ""
 
-                # If still bad/duplicate -> deterministic fallback
                 if _is_bad_clue(clue2, answer=a, phrase=phrase, evidence=evidence, used_keys=used_keys):
                     clue2 = _deterministic_fallback(phrase=phrase, evidence=evidence)
 
-                # Final uniqueness gate: if fallback still duplicates, tweak evidence keywords
                 k2 = _clue_key(clue2)
                 if not k2 or k2 in used_keys:
-                    # minimal deterministic diversification
                     clue2 = clue2.rstrip(" .") + " (specific detail)."
                     k2 = _clue_key(clue2)
 
@@ -465,8 +502,6 @@ def build_ai_clue_map(sentences: List[str], term_map: Dict[str, str], answers: L
         _CACHE[ck] = batch_out
         out.update(batch_out)
 
-    # HARD GUARANTEE: ensure every requested answer has a clue entry
-    # (This should already be true, but we enforce it.)
     for ans in answers:
         a = (ans or "").strip().upper()
         if not a:

@@ -16,15 +16,14 @@ from src.concepts import build_term_map_and_ranked_candidates
 from src.crossword import generate_crossword
 from src.numbering import compute_numbers, number_map
 from src.generator import crop_grid_to_square, is_single_component, count_intersections, filled_count
-from src.ai_clues import build_ai_clue_map
+from src.ai_clues import build_ai_clue_map, get_openai_status
 
 
 app = FastAPI()
 
-# CORS (fix OPTIONS preflight)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # restrict later if you want
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -59,6 +58,30 @@ def _resp_cache_set(key: str, data: Any):
     _RESP_CACHE[key] = {"_ts": time.time(), "data": data}
 
 
+_SENT_CACHE: Dict[str, List[str]] = {}
+_SENT_CACHE_MAX = 48
+
+
+def _sha1(text: str) -> str:
+    return hashlib.sha1((text or "").encode("utf-8", errors="ignore")).hexdigest()
+
+
+def _sentences_cached(text: str) -> List[str]:
+    key = _sha1(text)
+    v = _SENT_CACHE.get(key)
+    if v is not None:
+        return v
+    try:
+        doc = build_doc(text)
+        sents = getattr(doc, "sentences", None) or [s for s, _ in split_sentences_with_flags(text)]
+    except Exception:
+        sents = [s for s, _ in split_sentences_with_flags(text)]
+    if len(_SENT_CACHE) >= _SENT_CACHE_MAX:
+        _SENT_CACHE.pop(next(iter(_SENT_CACHE)), None)
+    _SENT_CACHE[key] = sents
+    return sents
+
+
 def _seed_from_text_and_n(text: str, n: int) -> int:
     h = hashlib.sha1(f"{n}:{text}".encode("utf-8", errors="ignore")).hexdigest()
     return int(h[:8], 16)
@@ -71,9 +94,6 @@ def _shift_placed_inplace(placed, roff: int, coff: int):
     return placed
 
 
-# -----------------------------
-# 100% accurate multi-word label
-# -----------------------------
 _WORDS_SUFFIX_RE = re.compile(r"\(\s*\d+\s+words\s*\)\s*$", re.IGNORECASE)
 
 
@@ -90,12 +110,6 @@ def _strip_words_suffix(clue: str) -> str:
 
 
 def _append_word_count_if_needed(clue: str, placed_answer: str, phrase: str) -> str:
-    """
-    Only append "(N words)" if:
-    - phrase is truly multi-word, AND
-    - phrase joined equals the placed_answer exactly.
-    This makes the label 100% accurate.
-    """
     clue = (clue or "").strip()
     if not clue:
         return clue
@@ -111,9 +125,7 @@ def _append_word_count_if_needed(clue: str, placed_answer: str, phrase: str) -> 
     if _phrase_to_joined(phrase) != (placed_answer or "").upper():
         return clue
 
-    # Ensure we don't keep a wrong suffix that came from anywhere else
     clue = _strip_words_suffix(clue)
-
     return f"{clue} ({wc} words)"
 
 
@@ -132,15 +144,28 @@ def _leaks_answer(clue: str, answer: str, phrase: str) -> bool:
 
 
 def _safe_last_resort_clue() -> str:
-    # IMPORTANT: no word-count here (word-count must ONLY be appended by the 100% accurate function)
     return "Related concept from the material"
+
+
+def _time_budget_seconds(used_target: int, text_len: int) -> float:
+    if used_target <= 18:
+        base = 0.9
+    elif used_target <= 30:
+        base = 1.4
+    elif used_target <= 42:
+        base = 1.9
+    else:
+        base = 2.6
+
+    if text_len >= 22000:
+        base = max(0.7, base - 0.25)
+    return base
 
 
 def force_generate_best_effort(text: str, target_n: int):
     text = (text or "").strip()
     requested = max(2, min(69, int(target_n)))
 
-    # soft cap only for very short text
     if len(text) < 120:
         used_target = min(requested, 12)
     elif len(text) < 250:
@@ -154,11 +179,7 @@ def force_generate_best_effort(text: str, target_n: int):
     if len(ranked) < 2:
         return None, None, {}, requested, used_target, 0, term_map, []
 
-    try:
-        doc = build_doc(text)
-        sentences = getattr(doc, "sentences", None) or [s for s, _ in split_sentences_with_flags(text)]
-    except Exception:
-        sentences = [s for s, _ in split_sentences_with_flags(text)]
+    sentences = _sentences_cached(text)
 
     if used_target <= 18:
         sizes = [15]
@@ -177,6 +198,8 @@ def force_generate_best_effort(text: str, target_n: int):
         tries_levels = [16, 26]
 
     base_seed = _seed_from_text_and_n(text, used_target)
+    time_budget = _time_budget_seconds(used_target, len(text))
+    t0 = time.perf_counter()
 
     best = None
     best_score = None
@@ -192,6 +215,9 @@ def force_generate_best_effort(text: str, target_n: int):
         pairs = [(a, "") for a in pool_shuf[:used_target]]
 
         for tries in tries_levels:
+            if best is not None and (time.perf_counter() - t0) > time_budget:
+                break
+
             grid, placed = generate_crossword(
                 pairs,
                 size=size,
@@ -217,6 +243,9 @@ def force_generate_best_effort(text: str, target_n: int):
                 best = (grid2, placed2)
                 best_score = score
 
+        if best is not None and (time.perf_counter() - t0) > time_budget:
+            break
+
     if best is None:
         return None, None, {}, requested, used_target, 0, term_map, sentences
 
@@ -236,11 +265,7 @@ def root():
 
 @app.get("/health")
 def health():
-    return {
-        "ok": True,
-        "openai_key_set": bool((os.getenv("OPENAI_API_KEY") or "").strip()),
-        "openai_model": (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip() or "gpt-4o-mini",
-    }
+    return {"ok": True, **get_openai_status()}
 
 
 @app.post("/generate")
@@ -287,14 +312,11 @@ def generate(inp: GenerateIn) -> Dict[str, Any]:
 
         phrase = (term_map.get(p.answer) or p.answer).strip()
 
-        # Always strip any suffix that might have been added elsewhere (AI or old code)
         clue = _strip_words_suffix(clue)
 
-        # FINAL safety gate: never leak answer / never be too short
         if not clue or _leaks_answer(clue, p.answer, phrase) or len(clue) < 18:
             clue = _safe_last_resort_clue()
 
-        # 100% accurate: only append if phrase maps exactly to placed answer
         clue = _append_word_count_if_needed(clue, p.answer, phrase)
 
         if p.direction == "ACROSS":
