@@ -600,7 +600,7 @@ export default function Page() {
           student at the University of Florida.
         </div>
       </div>
-      <img src="/cockroach-dancing.gif" alt="decoration" className="cornerGif" />
+
     </div>
   );
 }
