@@ -24,9 +24,15 @@
   --visited: #551a8b;
   --hover: #cc0033;
 
-  --mono: "Courier New", Courier, monospace;
+  /* ✅ FONT POLICY:
+     ONLY Arial, Times New Roman, Comic Sans (no Courier/Verdana/etc) */
   --serif: "Times New Roman", Times, serif;
-  --sans: Verdana, Tahoma, Arial, sans-serif;
+  --sans: Arial, sans-serif;
+  --comic: "Comic Sans MS", "Comic Sans", cursive;
+
+  /* legacy variable name kept so we don't break existing CSS rules,
+     but it now points to an allowed font */
+  --mono: Arial, sans-serif;
 
   --gridBorder: #000;
   --gridCell: #fff;
@@ -104,7 +110,7 @@ a:hover {
 }
 
 .topBarTextStrong {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-weight: 900;
   letter-spacing: 0.2px;
 }
@@ -115,7 +121,7 @@ a:hover {
 }
 
 .badgeNEW {
-  font-family: var(--mono);
+  font-family: var(--comic);
   font-weight: 900;
   background: var(--gold1);
   color: #000;
@@ -135,7 +141,7 @@ a:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-weight: 700;
 }
 .topBarLinks span {
@@ -293,6 +299,7 @@ a:hover {
   box-shadow: 3px 3px 0 var(--shadow);
 }
 
+/* ✅ Panel headers like NOTES / CROSSWORD / CLUES -> Comic Sans */
 .winTitle {
   display: flex;
   align-items: center;
@@ -301,7 +308,7 @@ a:hover {
 
   padding: 6px 10px;
 
-  font-family: var(--mono);
+  font-family: var(--comic);
   font-weight: 900;
 
   background: linear-gradient(90deg, var(--blue2), #1d86e2);
@@ -410,7 +417,7 @@ a:hover {
 }
 
 .subtleMono {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-weight: 800;
   opacity: 0.9;
 }
@@ -418,7 +425,7 @@ a:hover {
 .label {
   font-weight: 900;
   margin-bottom: 8px;
-  font-family: var(--mono);
+  font-family: var(--comic);
   text-transform: uppercase;
 }
 
@@ -457,7 +464,7 @@ a:hover {
 .sliderValue {
   text-align: center;
   font-weight: 900;
-  font-family: var(--mono);
+  font-family: var(--comic);
 }
 
 .range {
@@ -484,7 +491,7 @@ a:hover {
   font-size: 15px;
 
   cursor: pointer;
-  font-family: var(--mono);
+  font-family: var(--comic);
   box-shadow: 3px 3px 0 #000;
 }
 
@@ -508,7 +515,7 @@ a:hover {
   align-items: center;
   font-size: 13px;
   white-space: nowrap;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-weight: 700;
 }
 
@@ -536,7 +543,7 @@ a:hover {
 .statusLine {
   font-size: 13px;
   margin: 0 0 6px 0;
-  font-family: var(--mono);
+  font-family: var(--comic);
   font-weight: 900;
 }
 
@@ -564,7 +571,7 @@ a:hover {
   opacity: 0.9;
   text-align: center;
   max-width: 360px;
-  font-family: var(--mono);
+  font-family: var(--comic);
   font-weight: 800;
   background: rgba(255, 255, 255, 0.9);
   border: 2px dashed #000;
@@ -754,7 +761,7 @@ a:hover {
   line-height: 1;
   user-select: none;
   pointer-events: none;
-  font-family: var(--mono);
+  font-family: var(--sans);
 }
 
 .entry {
@@ -804,7 +811,7 @@ a:hover {
 
 .clueTop {
   margin: 0 0 6px 0;
-  font-family: var(--mono);
+  font-family: var(--comic);
   font-weight: 900;
 }
 
@@ -817,7 +824,7 @@ a:hover {
 }
 
 .clueTitle {
-  font-family: var(--mono);
+  font-family: var(--comic);
   font-weight: 900;
   font-size: 18px;
   margin: 0 0 8px 0;
@@ -891,7 +898,7 @@ a:hover {
   justify-content: center;
 
   font-size: 13px;
-  font-family: var(--mono);
+  font-family: var(--comic);
   font-weight: 900;
 
   box-shadow: 3px 3px 0 #000;
@@ -900,11 +907,11 @@ a:hover {
 /* Footer */
 .footerTitle {
   font-weight: 900;
-  font-family: var(--mono);
+  font-family: var(--comic);
 }
 .footerLinks a {
   text-decoration: underline;
-  font-family: var(--mono);
+  font-family: var(--comic);
   font-weight: 800;
 }
 .footerLinks a:hover {

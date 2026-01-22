@@ -4,7 +4,7 @@ export default function TermsPage() {
       <div className="topBar">
         <div className="topBarLeft">
           <span className="badgeNEW">NEW!</span>
-          <span style={{ fontFamily: `"Courier New", Courier, monospace`, fontWeight: 900 }}>
+          <span style={{ fontFamily: `"Comic Sans MS", "Comic Sans", cursive`, fontWeight: 900 }}>
             Terms Zone
           </span>
         </div>
@@ -55,7 +55,10 @@ export default function TermsPage() {
 
             <div className="sparkLine" />
 
-            <div className="footerLinks" style={{ fontFamily: `"Courier New", Courier, monospace`, fontWeight: 900 }}>
+            <div
+              className="footerLinks"
+              style={{ fontFamily: `"Comic Sans MS", "Comic Sans", cursive`, fontWeight: 900 }}
+            >
               <a href="/">← Back to Homepage</a>
             </div>
           </div>
