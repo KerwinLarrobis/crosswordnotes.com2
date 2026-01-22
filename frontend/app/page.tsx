@@ -77,6 +77,10 @@ export default function Page() {
   const cluesRef = useRef<HTMLDivElement | null>(null);
   const [puzzleAvailW, setPuzzleAvailW] = useState<number>(0);
 
+  // NEW: clue box height that locks to the grid after generation, but remains user-resizable.
+  const clueBoxRef = useRef<HTMLDivElement | null>(null);
+  const [clueBoxPx, setClueBoxPx] = useState<number | null>(null);
+
   const isLarge = nTerms >= 35;
 
   const charCount = notes.length;
@@ -127,6 +131,26 @@ export default function Page() {
       window.removeEventListener("resize", measure);
     };
   }, []);
+
+  // NEW: whenever a new puzzle is set, reset clue box height so we can lock it to grid height once.
+  useEffect(() => {
+    if (puzzle) setClueBoxPx(null);
+  }, [puzzle]);
+
+  // NEW: after puzzle renders and gridPx is known, set clue box height = grid height (once).
+  useEffect(() => {
+    if (!puzzle || loading) return;
+    if (clueBoxPx == null && gridPx > 0) {
+      setClueBoxPx(gridPx);
+    }
+  }, [puzzle, loading, gridPx, clueBoxPx]);
+
+  function captureClueBoxHeight() {
+    const el = clueBoxRef.current;
+    if (!el) return;
+    const h = Math.ceil(el.getBoundingClientRect().height);
+    if (h > 0) setClueBoxPx(h);
+  }
 
   async function onGenerate() {
     const trimmed = notes.trim();
@@ -389,7 +413,16 @@ export default function Page() {
                     {puzzle.across.length + puzzle.down.length}
                   </div>
 
-                  <div className="clueBox" style={{ minHeight: `${gridPx}px` }}>
+                  <div
+                    ref={clueBoxRef}
+                    className="clueBox"
+                    style={{
+                      height: `${(clueBoxPx ?? gridPx)}px`,
+                      resize: "vertical",
+                    }}
+                    onMouseUp={captureClueBoxHeight}
+                    onTouchEnd={captureClueBoxHeight}
+                  >
                     <div className="clueTitle">Across</div>
 
                     {puzzle.across.length ? (
@@ -822,17 +855,26 @@ function CrosswordGrid({
                         }
 
                         if (e.key === "Backspace") {
-                          e.preventDefault();
-                          const next = { ...entries, [key]: "" };
-                          save(next);
-                          requestAnimationFrame(() => focusPrevFrom(r, c));
+                          if (typed) {
+                            const next = { ...entries, [key]: "" };
+                            save(next);
+                          } else {
+                            e.preventDefault();
+                            focusPrevFrom(r, c);
+                          }
                         }
                       }}
                     />
                   )}
 
                   {reveal && (
-                    <div className="reveal" style={{ fontSize, lineHeight: `${cellPx}px` }}>
+                    <div
+                      className="reveal"
+                      style={{
+                        fontSize,
+                        lineHeight: `${cellPx}px`,
+                      }}
+                    >
                       {ans}
                     </div>
                   )}
