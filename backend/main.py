@@ -7,7 +7,7 @@ import re
 import time
 from typing import Any, Dict, List
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -18,12 +18,14 @@ from src.numbering import compute_numbers, number_map
 from src.generator import crop_grid_to_square, is_single_component, count_intersections, filled_count
 from src.ai_clues import build_ai_clue_map, get_openai_status
 
+# Text limits (backend safety)
+HARD_LIMIT = 50000
 
 app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["*"],  # restrict later if you want
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -270,13 +272,20 @@ def health():
 
 @app.post("/generate")
 def generate(inp: GenerateIn) -> Dict[str, Any]:
-    ck = _resp_cache_key(inp.text or "", int(inp.n_terms))
+    text_raw = inp.text or ""
+    if len(text_raw) > HARD_LIMIT:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Text too long (max {HARD_LIMIT} characters). Please paste a smaller section.",
+        )
+
+    ck = _resp_cache_key(text_raw, int(inp.n_terms))
     cached = _resp_cache_get(ck)
     if cached is not None:
         return cached
 
     grid, placed, clue_map, requested, used_target, eligible_count, term_map, _sentences = force_generate_best_effort(
-        inp.text, inp.n_terms
+        text_raw, inp.n_terms
     )
 
     if grid is None or placed is None or len(placed) == 0:

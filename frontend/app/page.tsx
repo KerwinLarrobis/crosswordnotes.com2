@@ -11,6 +11,10 @@ const API_BASE =
  */
 const LOADER_STYLE: "spinner" | "dots" | "hourglass" = "spinner";
 
+// Text limits (frontend UX). Backend also enforces HARD_LIMIT.
+const SOFT_LIMIT = 25000;
+const HARD_LIMIT = 50000;
+
 type PuzzlePayload = {
   grid: (string | null)[][];
   nums: number[][];
@@ -75,6 +79,10 @@ export default function Page() {
 
   const isLarge = nTerms >= 35;
 
+  const charCount = notes.length;
+  const overSoft = charCount > SOFT_LIMIT;
+  const overHard = charCount > HARD_LIMIT;
+
   useEffect(() => {
     if (!gridRef.current) return;
     const el = gridRef.current;
@@ -121,11 +129,22 @@ export default function Page() {
   }, []);
 
   async function onGenerate() {
+    const trimmed = notes.trim();
+
+    if (trimmed.length > HARD_LIMIT) {
+      alert(
+        `Text is too long (${trimmed.length.toLocaleString()} characters).\n\n` +
+          `Max allowed is ${HARD_LIMIT.toLocaleString()} characters.\n` +
+          `Please paste a smaller section (a chapter/section works best).`
+      );
+      return;
+    }
+
     setLoading(true);
     setInstance(Date.now());
 
     const text =
-      notes.trim().length > 0 ? notes.trim() : "Crossword puzzle generated from notes.";
+      trimmed.length > 0 ? trimmed : "Crossword puzzle generated from notes.";
 
     try {
       const res = await fetch(`${API_BASE}/generate`, {
@@ -157,7 +176,10 @@ export default function Page() {
         <div className="topBarLeft">
           <span className="badgeNEW">NEW!</span>
           <span className="topBarTextStrong">Crossword Notes</span>
-          <span className="topBarTextSoft">    Turn study notes into interactive crossword puzzles.</span>
+          <span className="topBarTextSoft">
+            {" "}
+            Turn study notes into interactive crossword puzzles.
+          </span>
         </div>
 
         <div className="topBarLinks">
@@ -193,7 +215,9 @@ export default function Page() {
           <h1 className="title">Notes → Crossword Puzzle</h1>
         </div>
 
-        <div className="subtitle">Paste notes, choose the number of answers, then generate a crossword.</div>
+        <div className="subtitle">
+          Paste notes, choose the number of answers, then generate a crossword.
+        </div>
       </div>
 
       <div className="hr" />
@@ -207,13 +231,45 @@ export default function Page() {
               <div className="winTitleRight"></div>
             </div>
             <div className="winBody">
-              <div className="label">Paste your notes / textbook / study guide here:</div>
+              <div className="label">
+                Paste your notes / textbook / study guide here:
+              </div>
+
               <textarea
                 className="textarea"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Paste any text here…"
+                maxLength={HARD_LIMIT}
               />
+
+              {/* Character counter + warning (kept minimal, no UI redesign) */}
+              <div
+                className="small subtleMono"
+                style={{
+                  marginTop: 8,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  alignItems: "baseline",
+                }}
+              >
+                <span style={{ opacity: 0.9 }}>
+                  {charCount.toLocaleString()} / {HARD_LIMIT.toLocaleString()} chars
+                </span>
+
+                {overSoft && !overHard && (
+                  <span style={{ opacity: 0.95 }}>
+                    Large pastes can be slower — consider trimming.
+                  </span>
+                )}
+
+                {overHard && (
+                  <span style={{ opacity: 0.95 }}>
+                    Too long — please paste less text.
+                  </span>
+                )}
+              </div>
 
               <div className="sparkLine" />
 
@@ -229,19 +285,22 @@ export default function Page() {
                     max={69}
                     step={1}
                     value={nTerms}
-                    onChange={(e) => setNTerms(clampInt(parseInt(e.target.value, 10), 2, 69))}
+                    onChange={(e) =>
+                      setNTerms(clampInt(parseInt(e.target.value, 10), 2, 69))
+                    }
                   />
                 </div>
 
                 {isLarge && (
                   <div className="small subtleMono" style={{ marginTop: 8 }}>
-                    <b>Large puzzles may take some time.</b> (40+ answers can be slower)
+                    <b>Large puzzles may take some time.</b> (40+ answers can be
+                    slower)
                   </div>
                 )}
               </div>
 
               <div className="btnRow">
-                <button className="btn" onClick={onGenerate} disabled={loading}>
+                <button className="btn" onClick={onGenerate} disabled={loading || overHard}>
                   Generate Crossword
                 </button>
 
@@ -269,13 +328,17 @@ export default function Page() {
             </div>
             <div className="winBody">
               {!puzzle && !loading && (
-                <div className="small subtleMono">Generate a crossword to see it here.</div>
+                <div className="small subtleMono">
+                  Generate a crossword to see it here.
+                </div>
               )}
 
               <div className="puzzleStage">
                 {puzzle && !loading && (
                   <>
-                    <div className="statusLine">Placed {puzzle.placed_count} answers.</div>
+                    <div className="statusLine">
+                      Placed {puzzle.placed_count} answers.
+                    </div>
                     <CrosswordGrid
                       puzzle={puzzle}
                       reveal={reveal}
@@ -286,7 +349,9 @@ export default function Page() {
                   </>
                 )}
 
-                {!puzzle && loading && <div style={{ height: 520, maxWidth: "100%" }} />}
+                {!puzzle && loading && (
+                  <div style={{ height: 520, maxWidth: "100%" }} />
+                )}
 
                 {loading && (
                   <div className="loadingOverlay">
@@ -295,7 +360,9 @@ export default function Page() {
                       <div className="loadingMsg">
                         Generating crossword…
                         <br />
-                        {isLarge ? "Large puzzles may take some time." : "This usually takes a few seconds."}
+                        {isLarge
+                          ? "Large puzzles may take some time."
+                          : "This usually takes a few seconds."}
                       </div>
                     </div>
                   </div>
@@ -318,7 +385,8 @@ export default function Page() {
               {puzzle && !loading ? (
                 <>
                   <div className="small clueTop">
-                    <b>Total clues:</b> {puzzle.across.length + puzzle.down.length}
+                    <b>Total clues:</b>{" "}
+                    {puzzle.across.length + puzzle.down.length}
                   </div>
 
                   <div className="clueBox" style={{ height: `${gridPx}px` }}>
@@ -350,7 +418,9 @@ export default function Page() {
                   </div>
                 </>
               ) : (
-                <div className="small subtleMono">Clues will appear after generation.</div>
+                <div className="small subtleMono">
+                  Clues will appear after generation.
+                </div>
               )}
             </div>
           </div>
@@ -373,16 +443,19 @@ export default function Page() {
                     <b>Paste more text</b> (a few paragraphs is ideal).
                   </li>
                   <li>
-                    <b>Use definition-style notes</b>: “Cache: a small, fast memory…”
+                    <b>Use definition-style notes</b>: “Cache: a small, fast
+                    memory…”
                   </li>
                   <li>
                     <b>Include context</b> (examples, explanations, comparisons).
                   </li>
                   <li>
-                    <b>Choose a realistic answer count</b>: the app may cap if impossible.
+                    <b>Choose a realistic answer count</b>: the app may cap if
+                    impossible.
                   </li>
                   <li>
-                    <b>Want denser puzzles?</b> 15–30 answers with medium-length notes works best.
+                    <b>Want denser puzzles?</b> 15–30 answers with medium-length
+                    notes works best.
                   </li>
                 </ul>
               </div>
@@ -416,9 +489,11 @@ export default function Page() {
             <b>Goal:</b> Fill the grid using the Across and Down clues.
             <br />
             <br />
-            <b>Typing:</b> Click a white square and type a letter (A–Z). Your cursor auto-advances down (preferred) or right.
+            <b>Typing:</b> Click a white square and type a letter (A–Z). Your
+            cursor auto-advances down (preferred) or right.
             <br />
-            <b>Reveal answers:</b> When ON, the solution letters show and your typed letters are checked:
+            <b>Reveal answers:</b> When ON, the solution letters show and your
+            typed letters are checked:
             <ul>
               <li>
                 <b>Correct</b> cells tint <b>green</b>
@@ -430,19 +505,23 @@ export default function Page() {
             <b>Answer rules:</b>
             <ul>
               <li>
-                <b>Letters only:</b> Answers are stored as A–Z. Punctuation and symbols are removed.
+                <b>Letters only:</b> Answers are stored as A–Z. Punctuation and
+                symbols are removed.
               </li>
               <li>
-                <b>Multi-word answers:</b> Enter them as one continuous string (e.g., <b>BABY KEEM</b> → <b>BABYKEEM</b>).
+                <b>Multi-word answers:</b> Enter them as one continuous string
+                (e.g., <b>BABY KEEM</b> → <b>BABYKEEM</b>).
               </li>
               <li>
                 <b>Capitalization:</b> Answers are shown/entered in uppercase.
               </li>
               <li>
-                <b>Clues:</b> Clues are generated from your notes. More explanatory text usually produces more accurate clues.
+                <b>Clues:</b> Clues are generated from your notes. More
+                explanatory text usually produces more accurate clues.
               </li>
               <li>
-                <b>Best-effort generation:</b> If your request is too large for the text, it builds the densest valid puzzle it can.
+                <b>Best-effort generation:</b> If your request is too large for
+                the text, it builds the densest valid puzzle it can.
               </li>
             </ul>
           </div>
@@ -457,7 +536,8 @@ export default function Page() {
 
         <div style={{ height: 10 }} />
         <div className="footerLinks">
-          <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a>
+          <a href="/privacy">Privacy Policy</a> ·{" "}
+          <a href="/terms">Terms of Service</a>
         </div>
 
         <div style={{ height: 10 }} />
@@ -472,22 +552,22 @@ export default function Page() {
             LinkedIn
           </a>{" "}
           ·{" "}
-          <a href="https://github.com/KerwinLarrobis" target="_blank" rel="noreferrer">
+          <a
+            href="https://github.com/KerwinLarrobis"
+            target="_blank"
+            rel="noreferrer"
+          >
             GitHub
           </a>{" "}
           · <a href="mailto:kerwinjrlarrobis@gmail.com">Email</a>
         </div>
         <div style={{ height: 10 }} />
         <div>
-          An independently developed software project by a Computer Science student at the University
-          of Florida.
+          An independently developed software project by a Computer Science
+          student at the University of Florida.
         </div>
       </div>
-        <img
-          src="/cockroach-dancing.gif"
-          alt="decoration"
-          className="cornerGif"
-        />
+      <img src="/cockroach-dancing.gif" alt="decoration" className="cornerGif" />
     </div>
   );
 }
