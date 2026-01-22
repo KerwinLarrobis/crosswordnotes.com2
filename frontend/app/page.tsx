@@ -389,7 +389,7 @@ export default function Page() {
                     {puzzle.across.length + puzzle.down.length}
                   </div>
 
-                  <div className="clueBox" style={{ height: `${gridPx}px` }}>
+                  <div className="clueBox" style={{ minHeight: `${gridPx}px` }}>
                     <div className="clueTitle">Across</div>
 
                     {puzzle.across.length ? (

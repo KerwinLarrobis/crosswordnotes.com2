@@ -528,7 +528,7 @@ a:hover {
     #000 0 6px,
     var(--gold1) 6px 12px,
     #000 12px 18px,
-    var(--blue3) 18px 24px,
+    var(--gold2) 18px 24px,
     #000 24px 30px,
     var(--green2) 30px 36px
   );
@@ -819,7 +819,12 @@ a:hover {
   border: 2px solid #000;
   padding: 10px 12px;
   background: #fff;
+
+  /* ✅ allow manual resize like the notes box */
   overflow-y: auto;
+  resize: vertical;
+  min-height: 220px;
+
   box-shadow: 3px 3px 0 #000;
 }
 

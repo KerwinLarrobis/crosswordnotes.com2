@@ -10,7 +10,7 @@ export default function HowItWorksPage() {
       <div className="topBar">
         <div className="topBarLeft">
           <span className="badgeNEW">NEW!</span>
-          <span style={{ fontFamily: `"Courier New", Courier, monospace`, fontWeight: 900 }}>
+          <span style={{ fontFamily: `"Comic Sans MS", "Comic Sans", cursive`, fontWeight: 900 }}>
             How It Works Zone
           </span>
         </div>
@@ -23,7 +23,8 @@ export default function HowItWorksPage() {
           <span>|</span>
           <a href="/how-it-works">How It Works</a>
         </div>
-        </div>  
+      </div>
+
       <div style={styles.container}>
         <header style={styles.header}>
           <h1 style={styles.h1}>How Crossword Notes Works</h1>
@@ -110,9 +111,9 @@ export default function HowItWorksPage() {
 const styles = {
   page: {
     minHeight: "100vh",
-    background: "#efe6c7", // keep neutral/retro beige without touching global CSS
+    background: "#efe6c7",
     color: "#111",
-    fontFamily: `"Times New Roman", Georgia, serif`,
+    fontFamily: `"Times New Roman", Times, serif`,
     padding: "14px 14px",
   },
   container: {
