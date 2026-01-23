@@ -499,7 +499,7 @@ export default function Page() {
         <div className="bottomAd">
           <div className="win">
             <div className="winTitle winTitleAd">
-              <div>SPONSORED</div>
+              <div>ADVERTISEMENT</div>
               <div className="winTitleRight"></div>
             </div>
             <div className="winBody">
