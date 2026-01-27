@@ -4,10 +4,16 @@ export default function TermsPage() {
       <div className="topBar">
         <div className="topBarLeft">
           <span className="badgeNEW">NEW!</span>
-          <span style={{ fontFamily: `"Comic Sans MS", "Comic Sans", cursive`, fontWeight: 900 }}>
+          <span
+            style={{
+              fontFamily: "Comic Sans MS, Comic Sans, cursive",
+              fontWeight: 900,
+            }}
+          >
             Terms Zone
           </span>
         </div>
+
         <div className="topBarLinks">
           <a href="/">Home</a>
           <span>|</span>
@@ -16,6 +22,8 @@ export default function TermsPage() {
           <a href="/terms">Terms</a>
           <span>|</span>
           <a href="/how-it-works">How It Works</a>
+          <span>|</span>
+          <a href="/about">About</a>
         </div>
       </div>
 
@@ -23,32 +31,34 @@ export default function TermsPage() {
         <div className="win">
           <div className="winTitle">
             <div>TERMS OF SERVICE</div>
-            <div className="winTitleRight">read the fine print</div>
+            <div className="winTitleRight">be normal</div>
           </div>
+
           <div className="winBody">
             <h1 className="legalTitle">Terms of Service</h1>
 
             <p className="legalP">
-              Crossword Notes is a free educational tool designed to generate crossword
-              puzzles from user-provided notes.
+              By using Crossword Notes, you agree to use the site responsibly
+              and for lawful purposes.
             </p>
 
             <p className="legalP">
-              Users are responsible for the content they submit. This website is not
-              responsible for inaccuracies in generated puzzles or clues.
+              Crossword Notes is provided “as is” without warranties of any kind.
+              The developer is not liable for any damages resulting from the use
+              of the site.
             </p>
 
             <p className="legalP">
-              This service is provided "as is" without warranties of any kind.
+              You are responsible for the content you paste into the site. Do
+              not submit sensitive personal information.
             </p>
 
             <p className="legalP">
-              By using this site, you agree not to misuse the service or attempt to
-              disrupt its operation.
+              The site may display ads and may be updated at any time.
             </p>
 
             <p className="legalP">
-              These terms may be updated at any time without notice.
+              If you do not agree with these terms, please do not use the site.
             </p>
 
             <p className="legalP">Contact: kerwinjrlarrobis@gmail.com</p>
@@ -57,7 +67,10 @@ export default function TermsPage() {
 
             <div
               className="footerLinks"
-              style={{ fontFamily: `"Comic Sans MS", "Comic Sans", cursive`, fontWeight: 900 }}
+              style={{
+                fontFamily: "Comic Sans MS, Comic Sans, cursive",
+                fontWeight: 900,
+              }}
             >
               <a href="/">← Back to Homepage</a>
             </div>

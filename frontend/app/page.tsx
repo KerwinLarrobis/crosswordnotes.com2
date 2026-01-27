@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import Script from "next/script";
 
 const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE?.replace(/\/+$/, "") || "http://127.0.0.1:8000";
+  process.env.NEXT_PUBLIC_API_BASE?.replace(/\/+$/, "") ||
+  "http://127.0.0.1:8000";
 
 /**
  * LOADER PREVIEWS:
@@ -31,7 +33,9 @@ function clampInt(v: number, lo: number, hi: number) {
 }
 
 function keyFromGrid(grid: (string | null)[][]) {
-  const s = grid.map((r) => r.map((c) => (c ? c : "#")).join("")).join("\n");
+  const s = grid
+    .map((r) => r.map((c) => (c ? c : "#")).join(""))
+    .join("\n");
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return String(h >>> 0);
@@ -77,7 +81,7 @@ export default function Page() {
   const cluesRef = useRef<HTMLDivElement | null>(null);
   const [puzzleAvailW, setPuzzleAvailW] = useState<number>(0);
 
-  // NEW: clue box height that locks to the grid after generation, but remains user-resizable.
+  // clue box height that locks to the grid after generation, but remains user-resizable.
   const clueBoxRef = useRef<HTMLDivElement | null>(null);
   const [clueBoxPx, setClueBoxPx] = useState<number | null>(null);
 
@@ -132,12 +136,12 @@ export default function Page() {
     };
   }, []);
 
-  // NEW: whenever a new puzzle is set, reset clue box height so we can lock it to grid height once.
+  // whenever a new puzzle is set, reset clue box height so we can lock it to grid height once.
   useEffect(() => {
     if (puzzle) setClueBoxPx(null);
   }, [puzzle]);
 
-  // NEW: after puzzle renders and gridPx is known, set clue box height = grid height (once).
+  // after puzzle renders and gridPx is known, set clue box height = grid height (once).
   useEffect(() => {
     if (!puzzle || loading) return;
     if (clueBoxPx == null && gridPx > 0) {
@@ -214,6 +218,8 @@ export default function Page() {
           <a href="/terms">Terms</a>
           <span>|</span>
           <a href="/how-it-works">How It Works</a>
+          <span>|</span>
+          <a href="/about">About</a>
         </div>
       </div>
 
@@ -279,7 +285,8 @@ export default function Page() {
                 }}
               >
                 <span style={{ opacity: 0.9 }}>
-                  {charCount.toLocaleString()} / {HARD_LIMIT.toLocaleString()} chars
+                  {charCount.toLocaleString()} / {HARD_LIMIT.toLocaleString()}{" "}
+                  chars
                 </span>
 
                 {overSoft && !overHard && (
@@ -324,7 +331,11 @@ export default function Page() {
               </div>
 
               <div className="btnRow">
-                <button className="btn" onClick={onGenerate} disabled={loading || overHard}>
+                <button
+                  className="btn"
+                  onClick={onGenerate}
+                  disabled={loading || overHard}
+                >
                   Generate Crossword
                 </button>
 
@@ -460,6 +471,59 @@ export default function Page() {
         </div>
       </div>
 
+      {/* ✅ PUBLISHER CONTENT BLOCK (AdSense review) */}
+      <div className="hr" />
+      <div className="win">
+        <div className="winTitle">
+          <div>STUDYING WITH CROSSWORDS</div>
+          <div className="winTitleRight">educational context</div>
+        </div>
+        <div className="winBody">
+          <div className="small" style={{ lineHeight: 1.6 }}>
+            <p>
+              <b>Crossword puzzles can function as retrieval practice.</b> In
+              cognitive psychology, retrieval practice refers to the act of
+              actively recalling information from memory rather than passively
+              re-reading notes. This distinction matters: repeated retrieval
+              strengthens memory traces and improves long-term retention, making
+              it easier to recall terms and concepts under time pressure.
+            </p>
+
+            <p>
+              Crossword Notes is designed as a practical study activity. You
+              paste notes, choose a target number of answers, and generate a
+              compact crossword with intersecting entries. Solving the puzzle
+              encourages you to reconstruct definitions, relationships, and key
+              details from partial cues, which is closer to how quizzes and exams
+              typically assess knowledge.
+            </p>
+
+            <p>
+              For best results, provide notes that include <b>explanations</b>,
+              not only lists of terms. Definitions, comparisons, mechanisms,
+              examples, and cause–effect statements produce stronger evidence
+              windows and more informative clues. In contrast, short keyword
+              lists often lack enough context to generate distinctive prompts.
+            </p>
+
+            <p>
+              A useful study pattern is to treat each puzzle as a short session:
+              attempt answers from memory, identify gaps, and then return to your
+              notes for targeted review. When used this way, a crossword can be
+              an efficient method for consolidating vocabulary and strengthening
+              conceptual recall.
+            </p>
+
+            <p style={{ marginBottom: 0 }}>
+              Learn more about the system design on the{" "}
+              <a href="/how-it-works">How It Works</a> page, or read the{" "}
+              <a href="/about">About</a> page for the project’s educational
+              intent.
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Tips + Ad aligned */}
       <div className="bottomRow">
         <div className="bottomTips">
@@ -499,11 +563,35 @@ export default function Page() {
         <div className="bottomAd">
           <div className="win">
             <div className="winTitle winTitleAd">
-              <div>ADVERTISEMENT</div>
+              <div>SPONSORED</div>
               <div className="winTitleRight"></div>
             </div>
             <div className="winBody">
-              <div className="adBox">Advertisement</div>
+              {/* ✅ Load AdSense script ONLY on the Home page */}
+              <Script
+                async
+                strategy="afterInteractive"
+                src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-XXXXXXXXXXXXXXX"
+                crossOrigin="anonymous"
+              />
+
+              {/* ✅ Single ad unit container (keep it simple during review) */}
+              <ins
+                className="adsbygoogle"
+                style={{ display: "block" }}
+                data-ad-client="ca-pub-XXXXXXXXXXXXXXX"
+                data-ad-slot="1234567890"
+                data-ad-format="auto"
+                data-full-width-responsive="true"
+              />
+
+              <Script id="adsbygoogle-init" strategy="afterInteractive">
+                {`(window.adsbygoogle = window.adsbygoogle || []).push({});`}
+              </Script>
+
+              {/* If you want a non-ad placeholder while unapproved, keep your old adBox.
+                  Once approved, remove the placeholder line below. */}
+              {/* <div className="adBox">Advertisement</div> */}
             </div>
           </div>
         </div>
@@ -570,7 +658,7 @@ export default function Page() {
         <div style={{ height: 10 }} />
         <div className="footerLinks">
           <a href="/privacy">Privacy Policy</a> ·{" "}
-          <a href="/terms">Terms of Service</a>
+          <a href="/terms">Terms of Service</a> · <a href="/about">About</a>
         </div>
 
         <div style={{ height: 10 }} />
@@ -601,6 +689,7 @@ export default function Page() {
         </div>
       </div>
 
+      <img src="/cockroach-dancing.gif" alt="decoration" className="cornerGif" />
     </div>
   );
 }
@@ -767,7 +856,9 @@ function CrosswordGrid({
   let idx = 0;
 
   return (
-    <div style={{ width: "100%", display: "flex", justifyContent: "flex-start" }}>
+    <div
+      style={{ width: "100%", display: "flex", justifyContent: "flex-start" }}
+    >
       <div ref={gridRef} className="gridWrap">
         <div
           className="grid"
@@ -778,7 +869,10 @@ function CrosswordGrid({
         >
           {grid.map((row, r) =>
             row.map((cell, c) => {
-              if (!cell) return <div key={`${r}-${c}`} className="cell cellBlack" />;
+              if (!cell)
+                return (
+                  <div key={`${r}-${c}`} className="cell cellBlack" />
+                );
 
               const n = nums?.[r]?.[c] ?? 0;
               const myIdx = idx++;
