@@ -73,7 +73,22 @@ dialog section > button {
   width: 100%;
   border-bottom: 1px solid var(--rule);
 }
-dialog input:not([type='checkbox']),
+.motionChoice {
+  padding: 12px 0;
+  cursor: pointer;
+}
+.motionChoice small {
+  display: block;
+  color: var(--sub);
+}
+.motionChoice input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+dialog input:not([type='checkbox'], [type='radio']),
 select {
   max-width: 58%;
   padding: 9px 4px;

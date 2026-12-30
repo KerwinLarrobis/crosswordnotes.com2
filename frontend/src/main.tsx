@@ -1025,6 +1025,24 @@ function App() {
               <Settings />
             </button>
           </nav>
+          <button
+            aria-haspopup="dialog"
+            onClick={() => {
+              toggle(false)
+              setModal('Motion')
+            }}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              aria-hidden="true"
+            >
+              <path d="M2 8c7 0 12-7 20-3M2 13c7 0 12-7 20-3M2 18c7 0 12-7 20-3" />
+            </svg>
+            Motion
+          </button>
           <Appearance />
           <input
             hidden
@@ -1520,6 +1538,35 @@ function App() {
                 />
               </label>
               <p>For example, “astronomy” tells the dictionary which meaning of Mercury to use.</p>
+              <button className="primary" onClick={close}>
+                Done <Check />
+              </button>
+            </>
+          )}
+          {modal === 'Motion' && (
+            <>
+              {Object.entries({
+                full: 'Animate the title, puzzle and page transitions.',
+                reduced: 'Limit movement and show a still title.',
+                system: 'Follow your device’s motion preference.',
+              }).map(([value, description]) => (
+                <label className="motionChoice" key={value}>
+                  <span>
+                    {value[0].toUpperCase() + value.slice(1)}
+                    <small>{description}</small>
+                  </span>
+                  <input
+                    type="radio"
+                    name="motion"
+                    value={value}
+                    checked={preference === value}
+                    onChange={() => {
+                      setMotion(value)
+                      choose(motion())
+                    }}
+                  />
+                </label>
+              ))}
               <button className="primary" onClick={close}>
                 Done <Check />
               </button>
