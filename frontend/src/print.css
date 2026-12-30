@@ -1,0 +1,51 @@
+@media print {
+  @page {
+    margin: 14mm;
+  }
+  body {
+    background: white !important;
+  }
+  body .shell {
+    width: 100%;
+  }
+  .shell > :not(.print) {
+    display: none !important;
+  }
+  .shell > .print {
+    display: block !important;
+  }
+  article + article {
+    break-before: page;
+  }
+  article h2 {
+    font-size: 28pt;
+    margin-bottom: 7mm;
+  }
+  article .grid {
+    break-inside: avoid;
+    height: 110mm;
+    max-width: 145mm;
+    margin: auto;
+    print-color-adjust: exact;
+  }
+  article .square {
+    fill: white;
+  }
+  article > div {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8mm;
+  }
+  article h3 {
+    font-size: 20pt;
+    border-bottom: 1px solid;
+    margin: 6mm 0 2mm;
+  }
+  article p {
+    overflow-wrap: anywhere;
+    font-size: 10pt;
+    line-height: 1.3;
+    margin: 3pt 0;
+    break-inside: avoid;
+  }
+}

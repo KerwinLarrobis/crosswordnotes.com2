@@ -1,36 +1,21 @@
-# OS / editor
+node_modules/
+dist/
+.env*
+.vercel/
+.private/
+.cache/
+.tmp/
+.temp*
+*.log
+*.sqlite*
 .DS_Store
 Thumbs.db
+.idea/
 .vscode/
-
-# Python
-__pycache__/
-*.py[cod]
-*.pyd
-*.so
-*.egg-info/
-dist/
-build/
-
-# Virtual environments
-venv/
-.venv/
-backend/venv/
-backend/.venv/
-
-# Node / Next.js
-node_modules/
-.next/
-out/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-
-# Env files / secrets
-.env
-.env.local
-.env.*.local
-
-# Logs
-*.log
+coverage/
+test-results/
+playwright-report/
+*.webm
+*.mp4
+*.local
+*.tsbuildinfo

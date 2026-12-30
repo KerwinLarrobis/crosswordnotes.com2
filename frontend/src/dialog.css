@@ -1,0 +1,175 @@
+dialog {
+  inset: 0 0 0 auto;
+  border: 0;
+  background: var(--surface);
+  color: var(--ink);
+  margin: 0;
+  width: min(540px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 0;
+  overscroll-behavior: contain;
+}
+dialog[open] {
+  animation: panel 0.3s var(--out);
+}
+@keyframes panel {
+  from {
+    transform: scale(0.94);
+    opacity: 0;
+  }
+}
+dialog::backdrop {
+  background: var(--scrim);
+}
+dialog section {
+  padding: 32px clamp(22px, 3vw, 50px);
+  min-height: 100%;
+  font-size: 16px;
+  line-height: 1.6;
+}
+dialog .row {
+  position: sticky;
+  top: 0;
+  padding: 10px 0 24px;
+  margin-bottom: 24px;
+  background: var(--surface);
+  border-bottom: 1px solid;
+  z-index: 2;
+}
+dialog .row button {
+  width: 44px;
+}
+dialog .row svg {
+  width: 26px;
+  height: 26px;
+}
+dialog h2 {
+  font-size: clamp(36px, 4vw, 58px);
+}
+dialog p {
+  color: var(--sub);
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+}
+dialog label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 64px;
+  border-bottom: 1px solid var(--rule);
+}
+dialog label::first-letter {
+  text-transform: uppercase;
+}
+dialog section > button {
+  display: flex;
+  justify-content: space-between;
+  font-size: 19px;
+  letter-spacing: -0.035em;
+  min-height: 58px;
+  width: 100%;
+  border-bottom: 1px solid var(--rule);
+}
+dialog input:not([type='checkbox']),
+select {
+  max-width: 58%;
+  padding: 9px 4px;
+  font-weight: 550;
+  text-align: right;
+}
+select {
+  cursor: pointer;
+}
+input[type='checkbox'] {
+  appearance: none;
+  cursor: pointer;
+  width: 40px;
+  height: 24px;
+  border: 1px solid;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  transition: background 0.18s;
+}
+input[type='checkbox']:before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  border-radius: 50%;
+  transition: transform 0.2s var(--out);
+}
+input:checked {
+  background: var(--ink);
+}
+input:checked:before {
+  transform: translateX(16px);
+  background: var(--surface);
+}
+details {
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+  scroll-margin-top: 108px;
+}
+summary {
+  position: relative;
+  cursor: pointer;
+  font-size: 19px;
+  font-weight: 520;
+  line-height: 1.35;
+  letter-spacing: -0.035em;
+  padding: 18px 26px 18px 0;
+  list-style: none;
+}
+summary:after {
+  content: '+';
+  position: absolute;
+  right: 2px;
+  top: 14px;
+  font-size: 24px;
+  transition: transform 0.2s;
+}
+details[open] summary:after {
+  transform: rotate(45deg);
+}
+details[open] {
+  border-color: var(--ink);
+}
+details strong {
+  font: 450 28px var(--serif);
+  letter-spacing: -0.045em;
+  display: block;
+  animation: track 0.2s var(--out);
+}
+details p {
+  margin: 8px 0;
+  font-size: 14px;
+}
+blockquote {
+  margin: 16px 0;
+  border-left: 2px solid;
+  padding: 0 16px;
+  line-height: 1.5;
+}
+mark {
+  background: var(--wash);
+  color: inherit;
+  border-bottom: 1px solid;
+}
+.buttons {
+  justify-content: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+}
+.buttons button {
+  font-size: 14px;
+}
+form textarea {
+  padding: 10px;
+  background: var(--surface);
+}

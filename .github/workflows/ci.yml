@@ -1,0 +1,29 @@
+name: Browser studio
+on:
+  push:
+    branches: [master, release/browser-studio]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint && pnpm test && pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: |
+          pnpm preview &
+          curl --retry 15 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4326/ >/dev/null
+          pnpm browser

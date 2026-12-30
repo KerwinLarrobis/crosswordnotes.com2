@@ -1,0 +1,96 @@
+{
+  "version": 2,
+  "mini": false,
+  "issues": [],
+  "runs": [
+    {
+      "answer": "Electrical engineering",
+      "key": "ELECTRICALENGINEERING",
+      "clue": "Discipline concerned with circuits and power systems",
+      "x": 8,
+      "y": 0,
+      "d": 1,
+      "n": 1,
+      "kind": "Imported",
+      "source": {
+        "label": "Portable puzzle",
+        "id": "i0",
+        "start": 0,
+        "end": 0,
+        "paragraph": 0
+      },
+      "choices": [
+        "Discipline concerned with circuits and power systems"
+      ],
+      "sense": "",
+      "weight": 1
+    },
+    {
+      "answer": "Signal",
+      "key": "SIGNAL",
+      "clue": "A change that carries a message",
+      "x": 6,
+      "y": 9,
+      "d": 1,
+      "n": 2,
+      "kind": "Imported",
+      "source": {
+        "label": "Portable puzzle",
+        "id": "i1",
+        "start": 0,
+        "end": 0,
+        "paragraph": 0
+      },
+      "choices": [
+        "A change that carries a message"
+      ],
+      "sense": "",
+      "weight": 1
+    },
+    {
+      "answer": "Machine translation",
+      "key": "MACHINETRANSLATION",
+      "clue": "Automatic conversion between human languages",
+      "x": 2,
+      "y": 10,
+      "d": 0,
+      "n": 3,
+      "kind": "Imported",
+      "source": {
+        "label": "Portable puzzle",
+        "id": "i2",
+        "start": 0,
+        "end": 0,
+        "paragraph": 0
+      },
+      "choices": [
+        "Automatic conversion between human languages"
+      ],
+      "sense": "",
+      "weight": 1
+    },
+    {
+      "answer": "Information technology",
+      "key": "INFORMATIONTECHNOLOGY",
+      "clue": "Field concerned with storing and handling digital data",
+      "x": 0,
+      "y": 13,
+      "d": 0,
+      "n": 4,
+      "kind": "Imported",
+      "source": {
+        "label": "Portable puzzle",
+        "id": "i3",
+        "start": 0,
+        "end": 0,
+        "paragraph": 0
+      },
+      "choices": [
+        "Field concerned with storing and handling digital data"
+      ],
+      "sense": "",
+      "weight": 1
+    }
+  ],
+  "cards": []
+}

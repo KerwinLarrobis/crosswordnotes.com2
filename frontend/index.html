@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <style>
+      html {
+        background: Canvas;
+      }
+      @media print {
+        html {
+          background: white;
+        }
+      }
+      @media screen {
+        html[data-theme='dark'] {
+          background: #101113;
+          color-scheme: dark;
+        }
+        html[data-theme='paper'] {
+          background: #f4f0e7;
+          color-scheme: light;
+        }
+        html[data-theme='light'] {
+          color-scheme: light;
+          background: white;
+        }
+      }
+    </style>
+    <script blocking="render" src="/appearance.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/inter-tight.woff2" />
+    <meta name="author" content="Kerwin Larrobis Jr." />
+    <title>Crossword Notes — Personal puzzle studio</title>
+    <link rel="apple-touch-icon" href="/icon.png">
+    <link rel="icon" href="/mark.svg" />
+  </head>
+  <body style="margin: 0">
+    <div id="root">
+      <noscript
+        ><h1>Crossword<br />Notes</h1></noscript
+      >
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
