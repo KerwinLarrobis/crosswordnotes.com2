@@ -1,7 +1,7 @@
 declare const __WORDNET_NOTICE__: string
 
 import { useState, useRef, useMemo, useEffect, type ReactNode } from 'react'
-import { capture, reduced, motion, syncMotion } from './motion.ts'
+import { capture, reduced, motion, setMotion, media } from './motion.ts'
 import { Reader } from './reader.tsx'
 import { links, metadata } from './routes.ts'
 import { Grid } from './atlas.tsx'
@@ -223,6 +223,11 @@ function App() {
     })
   }
   const [preference, choose] = useState(motion)
+  useEffect(() => {
+    const update = () => choose(motion())
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
   useEffect(() => {
     if (location.pathname === '/' && history.state?.solving == null)
       history.replaceState({ solving: !boot.home }, '')
@@ -910,6 +915,7 @@ function App() {
         localStorage.removeItem(storageKey)
         localStorage.removeItem('crossword.theme')
         localStorage.removeItem('crossword.title')
+        localStorage.removeItem('crossword.motion')
         location.replace('/')
       } catch {
         setStorage(false)
@@ -942,11 +948,7 @@ function App() {
           leave={() => {
             if (history.state?.depth) history.go(-history.state.depth)
             else if (!home) {
-              history.pushState(
-                { solving: true },
-                '',
-                '/' + (preference === 'system' ? '' : '?motion=' + preference),
-              )
+              history.pushState({ solving: true }, '', '/' + location.search)
               go('/')
               restoreFrame(0)
             } else visit('/')
@@ -1310,7 +1312,9 @@ function App() {
             </section>
             <aside>
               <div className="row">
-                <h2 className="puzzleName">{g.title}</h2>
+                <h2 className="puzzleName">
+                  <span>{g.title}</span>
+                </h2>
                 <span className="issue">
                   {finished ? 'Completed' : prepared ? 'Sample' : 'In progress'}
                 </span>
@@ -1528,11 +1532,8 @@ function App() {
                 <select
                   value={preference}
                   onChange={(e) => {
-                    const url = new URL(location.href)
-                    url.searchParams.set('motion', e.target.value)
-                    history.replaceState(history.state, '', url)
+                    setMotion(e.target.value)
                     choose(motion())
-                    syncMotion()
                   }}
                 >
                   {['system', 'full', 'reduced'].map((v) => (

@@ -85,6 +85,7 @@
     --error: #f3b6ae;
     --solved: #b0c8bc;
   }
+  :root:not([data-theme]),
   :root[data-theme='paper'] {
     --paper: #f4f0e7;
     --surface: #faf7f0;

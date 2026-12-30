@@ -1083,6 +1083,19 @@ aside:has(.primary:focus-visible) .wash {
   text-overflow: ellipsis;
   min-width: 0;
 }
+/* Keep the transition's measured box while giving the ellipsis clip room for ink. */
+aside .row {
+  min-width: 0;
+}
+aside .puzzleName {
+  display: grid;
+  max-width: 100%;
+  overflow: visible;
+}
+.puzzleName span {
+  padding-bottom: 0.12em;
+  margin-bottom: -0.12em;
+}
 .heading .puzzleName {
   font-family: Inter, Arial;
   letter-spacing: -0.03em;

@@ -10,7 +10,7 @@ const modes = Object.keys(icons) as Mode[]
 let timer = 0
 
 function resolve() {
-  const mode = root.dataset.mode
+  const mode = root.dataset.mode ?? 'paper'
   const color = mode === 'system' ? (system.matches ? 'dark' : 'light') : mode
   if (color === root.dataset.theme) return
   if (!reduced()) {
@@ -46,14 +46,14 @@ function subscribe(update: () => void) {
   return () => window.removeEventListener('appearance', update)
 }
 export function useTyping() {
-  return useSyncExternalStore(subscribe, () => root.dataset.title === 'animated')
+  return useSyncExternalStore(subscribe, () => root.dataset.title !== 'static')
 }
 
 export function Appearance({ solver = false }: { solver?: boolean }) {
   const id = useId()
-  const mode = useSyncExternalStore(subscribe, () => root.dataset.mode as Mode)
+  const mode = useSyncExternalStore(subscribe, () => (root.dataset.mode ?? 'paper') as Mode)
   const typing = useTyping()
-  const Icon = icons[mode] || Contrast
+  const Icon = icons[mode] || BookOpen
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   function dismiss() {

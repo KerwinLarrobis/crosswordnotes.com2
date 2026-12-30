@@ -13,7 +13,7 @@
     }
     return fallback
   }
-  const mode = preference('theme', ['system', 'light', 'dark', 'paper'], 'system')
+  const mode = preference('theme', ['system', 'light', 'dark', 'paper'], 'paper')
   root.dataset.mode = mode
   root.dataset.title = preference('title', ['static', 'animated'], 'animated')
   root.dataset.theme =

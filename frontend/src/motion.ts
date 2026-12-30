@@ -1,10 +1,39 @@
 export const media = matchMedia('(prefers-reduced-motion: reduce)')
-export function motion() {
-  const value = new URLSearchParams(location.search).get('motion')
-  return value === 'full' || value === 'reduced' ? value : 'system'
+function valid(value: string | null) {
+  return value === 'full' || value === 'reduced' || value === 'system' ? value : null
 }
-export const reduced = () => motion() === 'reduced' || (motion() === 'system' && media.matches)
-export function syncMotion() {
+let saved: string | null = null
+try {
+  saved = valid(localStorage.getItem('crossword.motion'))
+} catch {
+  // Explicit choices still work in memory when storage is blocked.
+}
+export function motion() {
+  const override = valid(new URLSearchParams(location.search).get('motion'))
+  // Never persist an inferred default as an explicit override of device accessibility.
+  return override ?? saved ?? (media.matches ? 'system' : 'full')
+}
+export function setMotion(value: string) {
+  if (!valid(value)) return
+  const url = new URL(location.href)
+  if (url.searchParams.has('motion')) {
+    url.searchParams.set('motion', value)
+    history.replaceState(history.state, '', url)
+  } else {
+    saved = value
+    try {
+      localStorage.setItem('crossword.motion', value)
+    } catch {
+      // Session only.
+    }
+  }
+  syncMotion()
+}
+export function reduced() {
+  const mode = motion()
+  return mode === 'reduced' || (mode === 'system' && media.matches)
+}
+function syncMotion() {
   document.documentElement.classList.toggle('reduced', reduced())
   if (reduced()) document.getAnimations().forEach((a) => a.finish())
 }
