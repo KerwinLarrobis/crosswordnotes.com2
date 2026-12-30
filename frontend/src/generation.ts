@@ -34,7 +34,11 @@ export function prepare(pages: Page[], options: Options, lex: Lexicon, fillMissi
     used = new Set<string>()
   const keys = new Set(a.terms.map((t) => spell(t.answer)))
   const context = [options.subject, ...a.terms.slice(0, 150).map((t) => t.answer)].join(' ')
-  const topics = contextWords(context)
+  const topics = contextWords(
+    context,
+    a.terms.map((t) => t.answer),
+    lex,
+  )
   const pending: { entry: Entry; problem?: string }[] = []
   for (const t of a.terms) {
     const answer = t.answer,

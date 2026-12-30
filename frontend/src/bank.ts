@@ -174,6 +174,14 @@ dolphin|Marine mammal known for echolocation`
     }),
 )
 export const senses: Record<string, string[][]> = {
+  beaver: [
+    ['mammal|animal|wildlife|rodent|river|dam', 'Flat-tailed rodent that builds dams'],
+    ['oregon|portland', 'Nickname for an Oregonian'],
+  ],
+  entropy: [
+    ['physics|thermo|photon|energy|heat', 'Thermodynamic measure of energy dispersal'],
+    ['information|probability|encoding', 'Measure of uncertainty in an information source'],
+  ],
   bass: [
     ['fish|lake|fishing', 'Freshwater game fish'],
     ['music|instrument|guitar', 'Low register in music'],

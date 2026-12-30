@@ -24,6 +24,7 @@ test('control vocabulary stays intact in all six combinations', () => {
       assert.equal(analyze(text, format).total, 15)
       const [p] = construct(pages(text), { ...defaults, count: 15, format }, lex)
       assert.equal(p.eligible, 15)
+      assert.match(p.runs.find((r) => r.key === 'CANDLE')!.clue, /wax|wick/i)
       assert(verify(p.runs))
       assert.deepEqual(p.runs.map((r) => r.answer).sort(), words.slice().sort())
     }
@@ -53,6 +54,12 @@ test('mode evidence, mixed documents, phrases, ambiguity and unknown words', () 
   )
   assert.match(clues('Python', 'Java Compiler Algorithm Variable', lex)[0], /language/i)
   assert.match(clues('Python', 'Cobra Reptile Venom Snake', lex)[0], /constrictor/i)
+  const animals = prepare(pages('badger, beaver, otter, hedgehog, raccoon'), defaults, lex)
+  const sense = (key: string) => animals.pool.find((e) => e.key === key)?.clue ?? ''
+  assert.match(sense('BADGER'), /mammal/i)
+  assert.match(sense('BEAVER'), /rodent/i)
+  assert.match(sense('HEDGEHOG'), /spines/i)
+  assert.match(sense('RACCOON'), /mammal/i)
   assert.equal(clues('Zqllaxica', '', lex).length, 0)
   const { pool, cards } = prepare(
     pages('Atom — A unit of matter\nLantern — \nZqllaxica'),

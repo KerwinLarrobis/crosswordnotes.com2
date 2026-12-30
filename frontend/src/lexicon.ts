@@ -16,13 +16,39 @@ export function dictionary() {
     }))
 }
 const own = <T>(map: Record<string, T>, k: string) => (Object.hasOwn(map, k) ? map[k] : undefined)
-export function contextWords(context: string) {
-  return new Set(
+export function contextWords(context: string, terms: string[] = [], lex: Lexicon = {}) {
+  const direct = new Set(
     context
       .toLowerCase()
       .split(/[^a-z]+/)
       .filter((w) => w.length >= 4),
   )
+  // Count each term once. At least two other entries must support a shared topic.
+  // Large inventories often mix unrelated subjects, so skip expansion there.
+  const counts = new Map<string, number>()
+  if (terms.length <= 32) {
+    for (const term of new Set(terms.map((t) => t.toLowerCase()))) {
+      const words = new Set(
+        (own(lex, term) ?? [])
+          .join(' ')
+          .toLowerCase()
+          .match(/[a-z]{5,}/g),
+      )
+      for (const w of words) {
+        // Restrict expansion to domain nouns. Common modifiers can accidentally
+        // link unrelated senses in otherwise heterogeneous vocabulary.
+        if (
+          !/^(?:mammal|animal|rodent|species|reptile|insect|flower|plant|genus|organism|mineral|element|chemical|compound|protein|enzyme|particle|planet|galaxy|river|mountain|island|capital|country|computer|software|language|mathematics|geometry|musical|stringed|currency|disease|muscle|tissue|vessel|literature|poetry|sport)$/.test(
+            w,
+          )
+        )
+          continue
+        counts.set(w, (counts.get(w) ?? 0) + 1)
+      }
+    }
+  }
+  const shared = new Set([...counts].filter(([, n]) => n >= 3).map(([word]) => word))
+  return { direct, shared }
 }
 export function clues(
   answer: string,
@@ -58,7 +84,16 @@ export function clues(
         !s.includes(' and is ') &&
         alternatives.some((d) => d.length >= 24 && d.length <= 75 && /^(?:an? |the )/.test(d)),
     )
-  const score = (s: string) => s.split(' ').filter((w) => related.has(w.toLowerCase())).length
+  const score = (s: string) => {
+    const words = new Set(s.toLowerCase().match(/[a-z]+/g))
+    let direct = 0,
+      shared = 0
+    for (const w of words) {
+      if (related.direct.has(w)) direct++
+      else if (related.shared.has(w)) shared++
+    }
+    return direct + Math.min(shared, 3) * 0.2
+  }
   // Keep the context-selected reading when a secondary definition would change the sense.
   const defs = [...alternatives].sort(
     (a, b) =>
