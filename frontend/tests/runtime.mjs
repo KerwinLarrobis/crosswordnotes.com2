@@ -31,6 +31,7 @@ try {
   })
   p.on('pageerror', (e) => errors.push(e.message))
   p.on('console', (m) => {
+    if (m.text().includes('SpecimenR19')) errors.push('Private text appeared in a console message')
     if (m.type() === 'error') errors.push(m.text().slice(0, 110))
   })
   const button = (name) => p.getByRole('button', { name, exact: true }).click()
@@ -41,6 +42,15 @@ try {
   await button('Clear')
   const upload = async (name, buffer) =>
     files.setInputFiles({ name, buffer, mimeType: 'application/octet-stream' })
+  const puzzle = p.locator('input[accept=".json"]')
+  await puzzle.setInputFiles({
+    name: 'incomplete.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('{"version":2}'),
+  })
+  await p.getByRole('dialog', { name: 'Unable to open puzzle' }).waitFor()
+  await button('Close')
+  assert.equal(await p.evaluate(() => JSON.parse(localStorage['crossword.2']).g.title), 'New Waves')
   await upload('invalid.docx', Buffer.from('broken'))
   await p.getByRole('alert').first().waitFor()
   for (const [name, entry] of [
@@ -50,8 +60,11 @@ try {
     ['pdf'],
   ]) {
     const tag = name === 'docx' ? 'w' : 'a'
+    const root = name === 'docx' ? 'document' : 'sld'
     const xml =
-      '<doc xmlns:' +
+      '<' +
+      root +
+      ' xmlns:' +
       tag +
       '="sample"><' +
       tag +
@@ -67,7 +80,9 @@ try {
       tag +
       ':r></' +
       tag +
-      ':p></doc>'
+      ':p></' +
+      root +
+      '>'
     await upload(
       'sample.' + name,
       entry

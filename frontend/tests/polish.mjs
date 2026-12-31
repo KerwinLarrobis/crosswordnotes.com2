@@ -25,6 +25,7 @@ try {
     await p.getByRole('radio', { name, exact: true }).click()
   }
   assert.equal(await theme(), 'paper')
+  await p.waitForFunction(() => window.firstColor !== undefined)
   assert.equal(await p.evaluate(() => window.firstColor), 'rgb(244, 240, 231)')
   assert(await p.locator('html').evaluate((e) => e.classList.contains('reduced')))
   await select('System')

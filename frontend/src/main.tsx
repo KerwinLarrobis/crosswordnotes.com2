@@ -44,7 +44,7 @@ import { shortfall, type Setup } from './generation.ts'
 import { sample, leaks, fair } from './engine.ts'
 import { result, act, start, done } from './play.ts'
 import { Board, Print } from './board.tsx'
-import { accept, portable, restore, save, storageKey } from './storage.ts'
+import { readPuzzle, portable, restore, save, storageKey } from './storage.ts'
 import './style.css'
 import './formats.css'
 import './appearance.css'
@@ -466,7 +466,10 @@ function App() {
     setError('')
     close()
   }
+  const deadline = useRef(0)
+  const opening = useRef(false)
   function cancel() {
+    clearTimeout(deadline.current)
     worker.current?.terminate()
     worker.current = null
     showCurrent(null)
@@ -483,6 +486,10 @@ function App() {
       )
   }
   function update(text: string) {
+    if (text.length > limits.extracted + limits.sections) {
+      setError('Paste up to 500,000 characters at a time.')
+      return
+    }
     if (busy) cancel()
     setReport(null)
     setDraft(text)
@@ -503,6 +510,15 @@ function App() {
   }
   const idle = useRef<Worker | null>(null)
   const expiry = useRef(0)
+  useEffect(
+    () => () => {
+      clearTimeout(deadline.current)
+      clearTimeout(expiry.current)
+      worker.current?.terminate()
+      idle.current?.terminate()
+    },
+    [],
+  )
   function job(request: { file: File } | { pages: Page[]; options: Options; setup: Setup }) {
     cancel()
     setError('')
@@ -518,11 +534,11 @@ function App() {
       cancel()
       setError(message)
     }
-    const timeout = window.setTimeout(
+    deadline.current = window.setTimeout(
       () => fail('Processing timed out. Try a smaller section.'),
       30000,
     )
-    w.onerror = () => fail('Processing failed. Try pasting a smaller section.')
+    w.onmessageerror = w.onerror = () => fail('Processing failed. Try pasting a smaller section.')
     w.onmessage = async ({ data }) => {
       if (worker.current !== w) return
       if (data.stage) {
@@ -536,12 +552,12 @@ function App() {
         return
       }
       if (!data.pages && !data.p) return
-      clearTimeout(timeout)
+      clearTimeout(deadline.current)
       // Park only a completed dictionary worker. Drop event closures over the draft.
       if (data.p && input.terms.length && 'options' in request) {
         worker.current = null
         w.onmessage = null
-        w.onerror = null
+        w.onmessageerror = w.onerror = null
         idle.current = w
         expiry.current = window.setTimeout(() => {
           w.terminate()
@@ -550,7 +566,8 @@ function App() {
       }
       cancel()
       if (data.pages) {
-        if ('file' in request) setFilename(request.file.name)
+        if ('file' in request)
+          setFilename(request.file.name.replace(/[\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 255))
         select(data.pages, 1, data.pages.length)
         signalInput()
         return
@@ -617,6 +634,7 @@ function App() {
     w.postMessage(request)
   }
   async function importNotes(file: File) {
+    if (busy || worker.current || opening.current) return
     if (!draft.trim() || (await confirmAction('Replace your draft if the document is readable?')))
       job({ file })
   }
@@ -625,7 +643,7 @@ function App() {
     !!savedGame.past.length ||
     savedGame.p.runs.some((r) => !r.choices.includes(r.clue))
   async function create(setup: Setup = {}) {
-    if (busy || worker.current) return
+    if (busy || worker.current || opening.current) return
     if (!draft.trim()) {
       setError('Paste notes or try the sample first.')
       area.current?.focus()
@@ -659,14 +677,17 @@ function App() {
     })
   }
   async function openFile(f?: File) {
-    if (!f) return
+    if (!f || opening.current || worker.current) return
+    opening.current = true
     try {
-      if (f.size > 500000) throw Error()
-      const data = accept(JSON.parse(await f.text()))
+      const data = await readPuzzle(f)
+      if (worker.current || location.pathname !== '/') return
       if (!protectedGame || (await confirmAction('Replace the current puzzle?')))
         enter(data, data.title || 'Imported puzzle')
     } catch {
       setModal('Unable to open puzzle')
+    } finally {
+      opening.current = false
     }
   }
   function exportFile(game = g) {
@@ -698,6 +719,7 @@ function App() {
         ))
       )
         return
+      if (worker.current) return
       const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
       worker.current = w
       setBusy('Rebuilding')
@@ -708,8 +730,11 @@ function App() {
           setFeedback(msg)
         }
       }
-      w.onerror = () => fail('Could not rebuild. Try a different answer.')
-      setTimeout(() => fail('Rebuild timed out. Try a shorter answer.'), 5000)
+      w.onmessageerror = w.onerror = () => fail('Could not rebuild. Try a different answer.')
+      deadline.current = window.setTimeout(
+        () => fail('Rebuild timed out. Try a shorter answer.'),
+        5000,
+      )
       w.onmessage = ({ data }) => {
         if (worker.current !== w) return
         if (data.error) {

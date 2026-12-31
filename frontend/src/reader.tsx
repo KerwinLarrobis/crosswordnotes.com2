@@ -306,7 +306,7 @@ export function Reader({
                             answers, clues, progress and preferences stay in this browser. Source
                             excerpts are optional. Clues can still contain private text. Saves
                             expire seven days after their last update and are removed on the next
-                            open. Appearance preferences stay until cleared.{' '}
+                            open. Appearance and motion preferences stay until cleared.{' '}
                             {link('/local-data', 'Manage local data →')}
                           </p>,
                           <p>
@@ -337,7 +337,7 @@ export function Reader({
                 <h2>{available ? title : 'Storage unavailable'}</h2>
                 <p>
                   {available
-                    ? 'This browser saves one puzzle or collection, its progress and your settings. The save expires seven days after the last update and is removed on the next visit. Appearance preferences stay until cleared.'
+                    ? 'This browser saves one puzzle or collection, its progress and your settings. The save expires seven days after the last update and is removed on the next visit. Appearance and motion preferences stay until cleared.'
                     : 'Changes last only in this tab.'}
                 </p>
                 <p>
